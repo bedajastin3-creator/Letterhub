@@ -1,0 +1,6 @@
+{
+  "name": "LetterHub",
+  "description": "Professional AI cover and job application letter studio with regional recruiting standards, ATS match analysis, and A4 PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
