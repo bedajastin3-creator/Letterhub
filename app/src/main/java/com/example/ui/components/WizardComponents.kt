@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.model.CuratedJobOpportunity
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.ui.theme.CaveatSignatureFamily
@@ -374,59 +373,6 @@ fun SignatureSectionCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun CuratedJobCard(
-    opportunity: CuratedJobOpportunity,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.surface
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 4.dp, vertical = 12.dp)
-            .testTag("curated_job_${opportunity.id}"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = opportunity.tag,
-                style = MaterialTheme.typography.labelSmall,
-                color = EmeraldGreen
-            )
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Selected job",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        Text(
-            text = opportunity.jobInfo.jobTitle,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = opportunity.jobInfo.companyName,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

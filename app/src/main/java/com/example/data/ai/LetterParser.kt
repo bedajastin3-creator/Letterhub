@@ -1,6 +1,15 @@
 package com.example.data.ai
 
+import com.example.model.EditableLetterFields
+import com.example.model.JobInfo
 import com.example.model.ParsedLetter
+import com.example.model.PersonalInfo
+import com.example.model.ProfessionalInfo
+import com.example.model.RegionalStandard
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 object LetterParser {
     private val commentRegex = Regex("<!--[\\s\\S]*?-->")
@@ -8,7 +17,14 @@ object LetterParser {
     private val boldUnderscoreRegex = Regex("__+")
     private val singleAsteriskRegex = Regex("\\*+")
     private val htmlTagRegex = Regex("</?[a-zA-Z0-9\\s=\"'-]*>")
-    private val subjectRegex = Regex("^(REF:|RE:|SUBJECT:|YAH:|KUT:|MAOMBI YA)", RegexOption.IGNORE_CASE)
+    private val subjectRegex = Regex("^(REF:|RE:|SUBJECT:|YAH:|YAHUSU:|KUT:|SOMO:|MAOMBI YA)", RegexOption.IGNORE_CASE)
+    private val poBoxSplitRegex = Regex("(P\\.?\\s*O?\\.?\\s*Box:?\\s*\\d+)\\s+([A-Z])", RegexOption.IGNORE_CASE)
+    private val poBoxLineRegex = Regex("\\bP\\.?\\s*O?\\.?\\s*Box\\b", RegexOption.IGNORE_CASE)
+    private val locationPrefixRegex = Regex("^(location|street|ward|area|suburb|mtaa)\\s*:\\s*", RegexOption.IGNORE_CASE)
+    private val recipientTitleRegex = Regex(
+        "^(to\\s*:?|attn\\s*:?|the\\s+)?(human\\s+resources|hr|hiring|recruitment|talent\\s+acquisition|managing|general)\\s*(manager|director|officer|lead|team|department|head)?[.,:]*$",
+        RegexOption.IGNORE_CASE
+    )
     private val dateRegex = Regex(
         "\\b\\d{1,2}(st|nd|rd|th)?\\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{4}\\b",
         RegexOption.IGNORE_CASE
@@ -46,11 +62,200 @@ object LetterParser {
         return cleaned.trim()
     }
 
+    fun isSubjectLine(line: String): Boolean {
+        val clean = stripMarkdownAndHtml(line).trim()
+        return clean.length <= 140 && subjectRegex.containsMatchIn(clean)
+    }
+
     fun formatAddressLines(address: String): List<String> {
         if (address.isBlank()) return emptyList()
-        val lines = address.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val normalized = poBoxSplitRegex.replace(address.trim(), "$1\n$2")
+        val lines = normalized.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size > 1) return lines
-        return address.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return normalized.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun formatCandidateAddressLines(address: String): List<String> {
+        val lines = formatAddressLines(address)
+            .map { locationPrefixRegex.replace(it, "").trim() }
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return emptyList()
+        val boxIndex = lines.indexOfFirst { poBoxLineRegex.containsMatchIn(it) }
+        return if (boxIndex > 0) lines.subList(boxIndex, lines.size) else lines
+    }
+
+    fun formatSubjectHeading(rawSubject: String, jobTitle: String = ""): String {
+        val clean = stripMarkdownAndHtml(rawSubject).trim()
+        if (clean.isBlank()) {
+            val cleanRole = jobTitle.trim()
+            return if (cleanRole.isNotEmpty()) {
+                "REF: APPLICATION FOR THE POSITION OF ${cleanRole.uppercase()}"
+            } else {
+                ""
+            }
+        }
+
+        val upper = clean.uppercase()
+        if (upper.startsWith("YAH:") || upper.startsWith("YAHUSU:") || upper.startsWith("KUT:") || upper.startsWith("SOMO:")) {
+            return upper
+        }
+
+        val prefixMatch = Regex("^(REF:|RE:|SUBJECT:)\\s*(.*)$", RegexOption.IGNORE_CASE).find(clean)
+        val bodyPart = (prefixMatch?.groupValues?.getOrNull(2) ?: clean).trim()
+        val bodyUpper = bodyPart.uppercase()
+
+        if (bodyUpper.contains("POSITION") || bodyUpper.contains("POST OF") || bodyUpper.contains("ROLE OF")) {
+            return "REF: $bodyUpper"
+        }
+
+        val appForMatch = Regex("^APPLICATION FOR(?:\\s+THE)?\\s+(.+)$", RegexOption.IGNORE_CASE).find(bodyPart)
+        if (appForMatch != null) {
+            val role = appForMatch.groupValues[1].trim()
+            if (role.isNotEmpty()) {
+                return "REF: APPLICATION FOR THE POSITION OF ${role.uppercase()}"
+            }
+        }
+
+        return if (prefixMatch != null) {
+            "REF: $bodyUpper"
+        } else if (jobTitle.isNotBlank()) {
+            "REF: APPLICATION FOR THE POSITION OF ${jobTitle.trim().uppercase()}"
+        } else {
+            "REF: $bodyUpper"
+        }
+    }
+
+    fun sanitizeNoExperienceClaims(body: String): String {
+        if (body.isBlank()) return body
+        val experiencePatterns = listOf(
+            Regex("\\b\\d+\\+?\\s+years?\\s+(?:of\\s+)?(?:relevant\\s+|professional\\s+|practical\\s+|work\\s+)?experience\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(?:no|zero|without|lack(?:ing)?|little|limited)\\s+(?:prior\\s+|previous\\s+|formal\\s+|direct\\s+|practical\\s+|work\\s+|professional\\s+)?experience\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(?:my|with|through|having|bring(?:ing)?|possess(?:ing)?)\\s+(?:extensive|proven|solid|rich|vast|valuable|prior|previous|formal|hands-on|years\\s+of)\\s+(?:work\\s+|professional\\s+|practical\\s+)?experience\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(?:in\\s+my\\s+previous\\s+role|previously\\s+worked|prior\\s+employment|track\\s+record\\s+in|work\\s+experience)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(?:kupitia\\s+uzoefu|uzoefu\\s+wangu|sina\\s+uzoefu|bila\\s+uzoefu|miaka\\s+\\d+\\s+ya\\s+uzoefu)\\b", RegexOption.IGNORE_CASE)
+        )
+
+        val paragraphs = body.split(Regex("\n\\s*\n"))
+        val cleanedParagraphs = paragraphs.mapNotNull { paragraph ->
+            val trimmed = paragraph.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
+            val sentences = trimmed.split(Regex("(?<=[.!?])\\s+"))
+            val kept = sentences.filterNot { sentence ->
+                experiencePatterns.any { it.containsMatchIn(sentence) }
+            }
+            val joined = kept.joinToString(" ").trim()
+            joined.takeIf { it.isNotEmpty() }
+        }
+
+        return if (cleanedParagraphs.isNotEmpty()) {
+            cleanedParagraphs.joinToString("\n\n")
+        } else {
+            body
+        }
+    }
+
+    fun resolveSalutation(
+        rawSalutation: String,
+        regionalStandard: RegionalStandard,
+        companyName: String = "",
+        jobTitle: String = "",
+        subject: String = "",
+        closing: String = "",
+        body: String = ""
+    ): String {
+        val clean = stripMarkdownAndHtml(rawSalutation)
+        val isSwahili = subject.trim().startsWith("YAH", ignoreCase = true) ||
+            closing.contains("Wako", ignoreCase = true) ||
+            body.trim().startsWith("Tafadhali rejea", ignoreCase = true)
+
+        if (isSwahili) {
+            return clean
+        }
+
+        val isGenericDefault = clean.equals("Dear Hiring Manager,", ignoreCase = true) ||
+            clean.equals("Dear Hiring Manager", ignoreCase = true)
+
+        if (clean.isNotBlank() && !isGenericDefault) {
+            return clean
+        }
+
+        val candidates = when (regionalStandard) {
+            RegionalStandard.EAST_AFRICAN_FORMAL -> listOf(
+                "Dear Sir/Madam,",
+                "Dear Human Resources Manager,",
+                "Dear Sir/Madam,",
+                "Dear Recruitment Manager,"
+            )
+            RegionalStandard.UK_PROFESSIONAL -> listOf(
+                "Dear Sir/Madam,",
+                "Dear Recruitment Manager,",
+                "Dear Human Resources Manager,",
+                "Dear Hiring Team,"
+            )
+            RegionalStandard.GULF_PROFESSIONAL -> listOf(
+                "Dear Sir/Madam,",
+                "Dear Talent Acquisition Team,",
+                "Dear Human Resources Director,",
+                "Dear Recruitment Manager,"
+            )
+            RegionalStandard.NORTH_AMERICAN_ATS,
+            RegionalStandard.EUROPEAN_CORPORATE -> listOf(
+                "Dear Sir/Madam,",
+                "Dear Recruitment Team,",
+                "Dear Human Resources Team,",
+                "Dear Hiring Team,"
+            )
+        }
+
+        val seed = "${companyName.trim().lowercase()}|${jobTitle.trim().lowercase()}"
+        if (seed == "|") return candidates.first()
+        val index = abs(seed.hashCode()) % candidates.size
+        return candidates[index]
+    }
+
+    fun formatEmployerLines(
+        employer: String,
+        fallbackCompanyName: String = "",
+        fallbackCompanyAddress: String = ""
+    ): List<String> {
+        val cleanEmployer = stripMarkdownAndHtml(employer)
+        val rawLines = if (cleanEmployer.isNotBlank()) {
+            val normalized = poBoxSplitRegex.replace(cleanEmployer, "$1\n$2")
+            val splitLines = normalized.lines().map { it.trim().trimEnd(',') }.filter { it.isNotEmpty() }
+            if (splitLines.size > 1) {
+                splitLines
+            } else {
+                normalized.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            }
+        } else {
+            formatAddressLines(fallbackCompanyAddress)
+        }
+
+        val filtered = rawLines
+            .filterNot { recipientTitleRegex.matches(it) }
+            .toMutableList()
+
+        val companyName = fallbackCompanyName.trim()
+        if (companyName.isNotEmpty()) {
+            val matchIndex = filtered.indexOfFirst { line ->
+                line.equals(companyName, ignoreCase = true) ||
+                    line.contains(companyName, ignoreCase = true) ||
+                    (line.length >= 4 && companyName.contains(line, ignoreCase = true))
+            }
+            if (matchIndex != -1) {
+                if (companyName.length > filtered[matchIndex].length) {
+                    filtered[matchIndex] = companyName
+                }
+            } else if (
+                filtered.isEmpty() ||
+                poBoxLineRegex.containsMatchIn(filtered.first()) ||
+                filtered.size == 1
+            ) {
+                filtered.add(0, companyName)
+            }
+        }
+
+        return if (filtered.isNotEmpty()) filtered else rawLines
     }
 
     fun parse(text: String): ParsedLetter {
@@ -104,7 +309,7 @@ object LetterParser {
         var subjectIdx = -1
         var subject = ""
 
-        for (i in 0 until minOf(lines.size, 12)) {
+        for (i in 0 until minOf(lines.size, 22)) {
             val clean = lines[i].replace(Regex("[*_\\[\\]]"), "").trim()
             if (subjectRegex.containsMatchIn(clean)) {
                 subjectIdx = i
@@ -115,10 +320,10 @@ object LetterParser {
 
         var salutationIdx = -1
         var salutation = ""
-        for (i in 0 until minOf(lines.size, 15)) {
+        for (i in 0 until minOf(lines.size, 24)) {
             val clean = lines[i].replace(Regex("[*_\\[\\]]"), "").trim()
             val upper = clean.uppercase()
-            if (salutationPrefixes.any { upper.startsWith(it) } || (clean.endsWith(",") && i < 10 && i != subjectIdx)) {
+            if (salutationPrefixes.any { upper.startsWith(it) }) {
                 salutationIdx = i
                 salutation = lines[i]
                 break
@@ -138,14 +343,25 @@ object LetterParser {
             }
         }
 
-        val employer = if (salutationIdx != -1) {
-            val employerEnd = if (subjectIdx != -1) minOf(subjectIdx, salutationIdx) else salutationIdx
-            val start = maxOf(0, employerEnd - 3)
-            lines.subList(start, employerEnd).filter { it.isNotEmpty() }.joinToString("\n")
-        } else ""
+        val dateLineIdx = lines.take(12).indexOfFirst { dateRegex.containsMatchIn(it) }
+        val dateMatch = if (dateLineIdx != -1) {
+            dateRegex.find(lines[dateLineIdx])?.value.orEmpty()
+        } else {
+            lines.take(8).firstOrNull { it.contains(Regex("\\d{4}")) }.orEmpty()
+        }
 
-        val dateMatch = dateRegex.find(text)?.value
-            ?: lines.take(6).firstOrNull { it.contains(Regex("\\d{4}")) }.orEmpty()
+        val employerEnd = when {
+            subjectIdx != -1 && salutationIdx != -1 -> minOf(subjectIdx, salutationIdx)
+            subjectIdx != -1 -> subjectIdx
+            salutationIdx != -1 -> salutationIdx
+            else -> -1
+        }
+        val employer = if (employerEnd > 0) {
+            val start = if (dateLineIdx in 0 until employerEnd) dateLineIdx + 1 else maxOf(0, employerEnd - 5)
+            lines.subList(start, employerEnd)
+                .filter { it.isNotEmpty() && !dateRegex.matches(it) }
+                .joinToString("\n")
+        } else ""
 
         val bodyStart = maxOf(subjectIdx, salutationIdx) + 1
         val bodyEnd = if (closingIdx != -1) closingIdx else maxOf(bodyStart, lines.size - 2)
@@ -169,5 +385,190 @@ object LetterParser {
             signature = signature,
             isParsed = subject.isNotEmpty() || salutation.isNotEmpty() || closing.isNotEmpty()
         )
+    }
+
+    fun fallbackFormattedDate(date: String): String {
+        val clean = stripMarkdownAndHtml(date).trim()
+        if (clean.isNotBlank()) return clean
+        return SimpleDateFormat("d MMMM yyyy", Locale.ENGLISH).format(Date())
+    }
+
+    fun buildMarkedLetter(parsed: ParsedLetter): String {
+        return buildString {
+            if (parsed.applicant.isNotBlank()) {
+                appendLine("<!-- SECTION_APPLICANT -->")
+                appendLine(parsed.applicant.trim())
+                appendLine()
+            }
+            if (parsed.date.isNotBlank()) {
+                appendLine("<!-- SECTION_DATE -->")
+                appendLine(parsed.date.trim())
+                appendLine()
+            }
+            if (parsed.employer.isNotBlank()) {
+                appendLine("<!-- SECTION_EMPLOYER -->")
+                appendLine(parsed.employer.trim())
+                appendLine()
+            }
+            if (parsed.subject.isNotBlank()) {
+                appendLine("<!-- SECTION_SUBJECT -->")
+                appendLine(parsed.subject.trim())
+                appendLine()
+            }
+            if (parsed.salutation.isNotBlank()) {
+                appendLine("<!-- SECTION_SALUTATION -->")
+                appendLine(parsed.salutation.trim())
+                appendLine()
+            }
+            appendLine("<!-- SECTION_BODY -->")
+            appendLine(parsed.body.trim())
+            appendLine()
+            if (parsed.closing.isNotBlank()) {
+                appendLine("<!-- SECTION_CLOSING -->")
+                appendLine(parsed.closing.trim())
+                appendLine()
+            }
+            if (parsed.signature.isNotBlank()) {
+                appendLine("<!-- SECTION_SIGNATURE -->")
+                append(parsed.signature.trim())
+            }
+        }.trim()
+    }
+
+    fun extractEditableFields(
+        rawLetter: String,
+        regionalStandard: RegionalStandard,
+        jobInfo: JobInfo
+    ): EditableLetterFields {
+        val parsed = parse(rawLetter)
+        val employerLines = formatEmployerLines(
+            employer = parsed.employer,
+            fallbackCompanyName = jobInfo.companyName,
+            fallbackCompanyAddress = jobInfo.companyAddress
+        )
+        val rawBody = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter)
+        val rawClosing = stripMarkdownAndHtml(parsed.closing)
+        val rawSubject = stripMarkdownAndHtml(parsed.subject)
+        val formattedSubject = if (rawSubject.isNotBlank()) {
+            formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+        } else {
+            ""
+        }
+        val resolvedSalutation = resolveSalutation(
+            rawSalutation = parsed.salutation,
+            regionalStandard = regionalStandard,
+            companyName = jobInfo.companyName,
+            jobTitle = jobInfo.jobTitle,
+            subject = formattedSubject,
+            closing = rawClosing,
+            body = rawBody
+        )
+        return EditableLetterFields(
+            employer = employerLines.joinToString("\n"),
+            salutation = resolvedSalutation,
+            subject = formattedSubject,
+            body = rawBody,
+            closing = rawClosing
+        )
+    }
+
+    fun applyEditableFields(
+        originalRawLetter: String,
+        fields: EditableLetterFields,
+        personalInfo: PersonalInfo
+    ): String {
+        val existing = parse(originalRawLetter)
+        val cleanApplicant = existing.applicant.ifBlank {
+            buildList {
+                if (personalInfo.fullName.isNotBlank()) add(personalInfo.fullName.trim())
+                addAll(formatCandidateAddressLines(personalInfo.address))
+            }.joinToString("\n")
+        }
+        val cleanDate = fallbackFormattedDate(existing.date)
+        val cleanEmployer = stripMarkdownAndHtml(fields.employer)
+        val cleanSubject = stripMarkdownAndHtml(fields.subject)
+        val cleanSalutation = stripMarkdownAndHtml(fields.salutation)
+        val cleanBody = stripMarkdownAndHtml(fields.body)
+        val cleanClosing = stripMarkdownAndHtml(fields.closing)
+        val cleanSignature = existing.signature.ifBlank { personalInfo.fullName.trim() }
+
+        return buildMarkedLetter(
+            ParsedLetter(
+                applicant = cleanApplicant,
+                date = cleanDate,
+                employer = cleanEmployer,
+                subject = cleanSubject,
+                salutation = cleanSalutation,
+                body = cleanBody,
+                closing = cleanClosing,
+                signature = cleanSignature,
+                isParsed = true
+            )
+        )
+    }
+
+    fun toPlainReadableText(
+        rawLetter: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        regionalStandard: RegionalStandard,
+        jobInfo: JobInfo
+    ): String {
+        val parsed = parse(rawLetter)
+        val cleanDate = fallbackFormattedDate(parsed.date)
+        val employerLines = formatEmployerLines(
+            employer = parsed.employer,
+            fallbackCompanyName = jobInfo.companyName,
+            fallbackCompanyAddress = jobInfo.companyAddress
+        )
+        val rawSubject = stripMarkdownAndHtml(parsed.subject)
+        val cleanSubject = if (rawSubject.isNotBlank()) formatSubjectHeading(rawSubject, jobInfo.jobTitle) else ""
+        val cleanBody = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter)
+        val cleanClosing = stripMarkdownAndHtml(parsed.closing)
+        val cleanSalutation = resolveSalutation(
+            rawSalutation = parsed.salutation,
+            regionalStandard = regionalStandard,
+            companyName = jobInfo.companyName,
+            jobTitle = jobInfo.jobTitle,
+            subject = cleanSubject,
+            closing = cleanClosing,
+            body = cleanBody
+        )
+
+        return buildString {
+            if (personalInfo.fullName.isNotBlank()) appendLine(personalInfo.fullName)
+            formatCandidateAddressLines(personalInfo.address).forEach { appendLine(it) }
+            appendLine(cleanDate)
+            appendLine()
+            if (employerLines.isNotEmpty()) {
+                employerLines.forEach { appendLine(it) }
+                appendLine()
+            }
+            if (cleanSalutation.isNotBlank()) {
+                appendLine(cleanSalutation)
+                appendLine()
+            }
+            if (cleanSubject.isNotBlank()) {
+                appendLine(cleanSubject.uppercase())
+                appendLine()
+            }
+            if (cleanBody.isNotBlank()) {
+                appendLine(cleanBody)
+                appendLine()
+            }
+            if (cleanClosing.isNotBlank()) {
+                appendLine(cleanClosing)
+                appendLine()
+            }
+            if (personalInfo.fullName.isNotBlank()) appendLine(personalInfo.fullName)
+            if (personalInfo.phone.isNotBlank()) appendLine("Phone: ${personalInfo.phone}")
+            if (personalInfo.email.isNotBlank()) appendLine("Email: ${personalInfo.email}")
+            if (personalInfo.phone.isBlank() && personalInfo.email.isBlank() &&
+                regionalStandard != RegionalStandard.EAST_AFRICAN_FORMAL &&
+                professionalInfo.currentPosition.isNotBlank()
+            ) {
+                appendLine(professionalInfo.currentPosition)
+            }
+        }.trim()
     }
 }

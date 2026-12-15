@@ -25,9 +25,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,8 +57,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.ExperienceMatchType
 import com.example.ui.components.CountryGridSelector
-import com.example.ui.components.CuratedJobCard
 import com.example.ui.components.HeroStudioBanner
 import com.example.ui.components.LabeledTextField
 import com.example.ui.components.LanguageSelectorRow
@@ -71,10 +74,10 @@ private val EDUCATION_LEVELS = listOf(
     "Doctorate / PhD",
     "Master's Degree",
     "Bachelor's Degree",
+    "Postgraduate Diploma",
     "Advanced Diploma",
     "Ordinary Diploma",
-    "High School Certificate",
-    "Professional Certification"
+    "Professional Certificate"
 )
 
 @Composable
@@ -297,8 +300,8 @@ private fun StepProfileSection(
         LabeledTextField(
             value = state.personalInfo.address,
             onValueChange = { v -> viewModel.updatePersonalInfo { it.copy(address = v) } },
-            label = "Physical Address / Location",
-            placeholder = "e.g. Mikocheni B, P.O. Box 45123, Dar es Salaam",
+            label = "Postal Address",
+            placeholder = "e.g. P.O. Box 1231, Dodoma",
             isRequired = true,
             errorMessage = state.formErrors["address"],
             testTag = "input_address"
@@ -346,21 +349,13 @@ private fun StepBackgroundSection(
     var educationExpanded by remember { mutableStateOf(false) }
 
     FlatStepSectionShell(
-        icon = Icons.Filled.Work,
-        title = "Professional Background",
-        subtitle = "Highlight your qualification, experience, and core strengths."
+        icon = Icons.Filled.School,
+        title = "Academic & Professional Education",
+        subtitle = "Add your university and professional degree or qualification."
     ) {
-        LabeledTextField(
-            value = state.professionalInfo.currentPosition,
-            onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(currentPosition = v) } },
-            label = "Current Title / Role",
-            placeholder = "e.g. Software Developer or Jobseeker",
-            testTag = "input_current_position"
-        )
-
         Column {
             Text(
-                text = "HIGHEST EDUCATION ATTAINED",
+                text = "HIGHEST EDUCATION LEVEL",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -397,40 +392,27 @@ private fun StepBackgroundSection(
             }
         }
 
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "YEARS OF EXPERIENCE",
-                    style = MaterialTheme.typography.labelSmall
-                )
-                val yrs = state.professionalInfo.yearsOfExperience
-                Text(
-                    text = "$yrs Yr${if (yrs == 1) "" else "s"}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            Slider(
-                value = state.professionalInfo.yearsOfExperience.toFloat(),
-                onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(yearsOfExperience = v.toInt()) } },
-                valueRange = 0f..20f,
-                steps = 19,
-                modifier = Modifier.testTag("slider_experience")
-            )
-        }
+        LabeledTextField(
+            value = state.professionalInfo.university,
+            onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(university = v) } },
+            label = "University / College",
+            placeholder = "e.g. University of Dodoma",
+            testTag = "input_university"
+        )
+
+        LabeledTextField(
+            value = state.professionalInfo.fieldOfStudy,
+            onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(fieldOfStudy = v) } },
+            label = "Professional Qualification / Program",
+            placeholder = "e.g. Bachelor of Education in Special Needs",
+            testTag = "input_field_of_study"
+        )
 
         LabeledTextField(
             value = state.professionalInfo.keySkills,
             onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(keySkills = v) } },
             label = "Key Skills & Certifications (Optional)",
-            placeholder = "e.g. Kotlin, SQL, Project Management (comma separated)",
+            placeholder = "e.g. Financial Reporting, Inclusive Teaching, MS Excel (comma separated)",
             singleLine = false,
             minLines = 2,
             maxLines = 4,
@@ -452,96 +434,92 @@ private fun StepJobSection(
     state: LetterStudioUiState,
     viewModel: LetterStudioViewModel
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        if (state.isLoadingCuratedJobs || state.curatedJobs.isNotEmpty() || state.curatedJobsError != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Import Job with URL section right at the top
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "JOBSREPORT.ONLINE PREFILL API",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                    if (!state.isLoadingCuratedJobs) {
-                        TextButton(onClick = { viewModel.refreshCuratedJobs() }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Refresh")
-                        }
-                    }
+                Icon(
+                    imageVector = Icons.Filled.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = "Import Job from URL",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Paste a job advert link to automatically fill title, company, and duties.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-
-                when {
-                    state.isLoadingCuratedJobs -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = "Fetching live job opportunities...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    state.curatedJobsError != null && state.curatedJobs.isEmpty() -> {
-                        Text(
-                            text = "Could not load partner jobs: ${state.curatedJobsError}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.jobInfo.jobUrl,
+                    onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobUrl = v) } },
+                    placeholder = { Text("https://...") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_job_url")
+                )
+                Button(
+                    onClick = { viewModel.importJobFromUrl() },
+                    enabled = !state.isImportingUrl,
+                    modifier = Modifier.testTag("btn_import_url")
+                ) {
+                    if (state.isImportingUrl) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
                         )
-                    }
-                    else -> {
-                        state.curatedJobs.forEachIndexed { index, opp ->
-                            CuratedJobCard(
-                                opportunity = opp,
-                                isSelected = state.selectedOpportunityId == opp.id,
-                                onClick = { viewModel.applyCuratedOpportunity(opp) }
-                            )
-                            if (index < state.curatedJobs.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                            }
-                        }
+                    } else {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Import")
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Spacer(modifier = Modifier.height(8.dp))
+            if (!state.urlImportError.isNullOrBlank()) {
+                Text(
+                    text = state.urlImportError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(modifier = Modifier.height(8.dp))
 
         FlatStepSectionShell(
             icon = Icons.Filled.Description,
-            title = "Target Job Parameters",
-            subtitle = "Pick a sample role above, import from URL, or paste the job advert."
+            title = "Target Job Details",
+            subtitle = "Confirm the role details, your experience level, and the job description."
         ) {
             LabeledTextField(
                 value = state.jobInfo.jobTitle,
                 onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobTitle = v) } },
                 label = "Target Job Title",
-                placeholder = "e.g. Senior Systems Developer",
+                placeholder = "e.g. Accountant",
                 isRequired = true,
                 errorMessage = state.formErrors["jobTitle"],
                 testTag = "input_job_title"
@@ -550,8 +528,8 @@ private fun StepJobSection(
             LabeledTextField(
                 value = state.jobInfo.companyName,
                 onValueChange = { v -> viewModel.updateJobInfo { it.copy(companyName = v) } },
-                label = "Company / Employer Name",
-                placeholder = "e.g. CRDB Bank Plc",
+                label = "Company / Institution Name",
+                placeholder = "e.g. CRDB Bank",
                 isRequired = true,
                 errorMessage = state.formErrors["companyName"],
                 testTag = "input_company_name"
@@ -560,53 +538,90 @@ private fun StepJobSection(
             LabeledTextField(
                 value = state.jobInfo.companyAddress,
                 onValueChange = { v -> viewModel.updateJobInfo { it.copy(companyAddress = v) } },
-                label = "Company Address (Optional)",
-                placeholder = "e.g. P.O. Box 7234, Azikiwe Street, Dar es Salaam",
+                label = "Company / Institution Address (Optional)",
+                placeholder = "e.g. P.O. Box 1414, Dar es Salaam, Tanzania",
                 testTag = "input_company_address"
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+            // Experience question (Yes / Related / No)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "LISTING WEB URL (OPTIONAL)",
-                    style = MaterialTheme.typography.labelSmall
+                    text = "DO YOU HAVE EXPERIENCE IN THIS POSITION?",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = state.jobInfo.jobUrl,
-                        onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobUrl = v) } },
-                        placeholder = { Text("https://jobsreport.online/...") },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("input_job_url")
-                    )
-                    OutlinedButton(
-                        onClick = { viewModel.importJobFromUrl() },
-                        enabled = !state.isImportingUrl,
-                        modifier = Modifier.testTag("btn_import_url")
-                    ) {
-                        if (state.isImportingUrl) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Import")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val choices = ExperienceMatchType.entries
+                    choices.forEachIndexed { index, type ->
+                        val selected = state.jobInfo.experienceType == type
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = { viewModel.updateJobInfo { it.copy(experienceType = type) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = choices.size),
+                            modifier = Modifier.testTag("exp_choice_${type.name}")
+                        ) {
+                            Text(type.label, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
-                if (!state.urlImportError.isNullOrBlank()) {
-                    Text(
-                        text = state.urlImportError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+
+                when (state.jobInfo.experienceType) {
+                    ExperienceMatchType.YES -> {
+                        LabeledTextField(
+                            value = state.jobInfo.previousCompany,
+                            onValueChange = { v -> viewModel.updateJobInfo { it.copy(previousCompany = v) } },
+                            label = "Company / Organization You Worked At",
+                            placeholder = "e.g. NMB Bank Plc",
+                            isRequired = true,
+                            errorMessage = state.formErrors["previousCompany"],
+                            testTag = "input_previous_company"
+                        )
+                        ExperienceYearsSlider(
+                            years = state.jobInfo.experienceYears,
+                            onYearsChange = { yrs -> viewModel.updateJobInfo { it.copy(experienceYears = yrs) } }
+                        )
+                    }
+                    ExperienceMatchType.RELATED -> {
+                        LabeledTextField(
+                            value = state.jobInfo.relatedPosition,
+                            onValueChange = { v -> viewModel.updateJobInfo { it.copy(relatedPosition = v) } },
+                            label = "Related Position Held",
+                            placeholder = "e.g. Customer Care Officer, Administrative Assistant, Sales Rep",
+                            isRequired = true,
+                            errorMessage = state.formErrors["relatedPosition"],
+                            testTag = "input_related_position"
+                        )
+                        LabeledTextField(
+                            value = state.jobInfo.previousCompany,
+                            onValueChange = { v -> viewModel.updateJobInfo { it.copy(previousCompany = v) } },
+                            label = "Company / Organization You Worked At",
+                            placeholder = "e.g. Vodacom Tanzania",
+                            isRequired = true,
+                            errorMessage = state.formErrors["previousCompany"],
+                            testTag = "input_previous_company"
+                        )
+                        ExperienceYearsSlider(
+                            years = state.jobInfo.experienceYears,
+                            onYearsChange = { yrs -> viewModel.updateJobInfo { it.copy(experienceYears = yrs) } }
+                        )
+                    }
+                    ExperienceMatchType.NO -> {
+                        Text(
+                            text = "No prior work experience will be mentioned in your letter—it will highlight your education, qualifications, and readiness to contribute.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background, RoundedCornerShape(8.dp))
+                                .padding(12.dp)
+                        )
+                    }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledTextField(
@@ -635,6 +650,40 @@ private fun StepJobSection(
                 nextTag = "btn_next_step_2"
             )
         }
+    }
+}
+
+@Composable
+private fun ExperienceYearsSlider(
+    years: Int,
+    onYearsChange: (Int) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "YEARS OF EXPERIENCE",
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                text = "$years Yr${if (years == 1) "" else "s"}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        Slider(
+            value = years.coerceIn(1, 20).toFloat(),
+            onValueChange = { v -> onYearsChange(v.toInt().coerceAtLeast(1)) },
+            valueRange = 1f..20f,
+            steps = 18,
+            modifier = Modifier.testTag("slider_job_experience_years")
+        )
     }
 }
 

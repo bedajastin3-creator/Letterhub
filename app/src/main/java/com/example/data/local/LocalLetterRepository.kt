@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import com.example.model.AtsAnalysis
+import com.example.model.ExperienceMatchType
 import com.example.model.GeneratedLetterPackage
 import com.example.model.JobInfo
 import com.example.model.PersonalInfo
@@ -26,6 +27,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
                 signatureImagePath = it.signatureImagePath
             ) to ProfessionalInfo(
                 highestEducation = it.highestEducation,
+                university = it.university,
+                fieldOfStudy = it.fieldOfStudy,
                 yearsOfExperience = it.yearsOfExperience,
                 keySkills = it.keySkills,
                 currentPosition = it.currentPosition
@@ -48,6 +51,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
                 signatureText = personalInfo.signatureText,
                 signatureImagePath = personalInfo.signatureImagePath,
                 highestEducation = professionalInfo.highestEducation,
+                university = professionalInfo.university,
+                fieldOfStudy = professionalInfo.fieldOfStudy,
                 yearsOfExperience = professionalInfo.yearsOfExperience,
                 keySkills = professionalInfo.keySkills,
                 currentPosition = professionalInfo.currentPosition,
@@ -78,6 +83,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
         signatureText = personalInfo.signatureText,
         signatureImagePath = personalInfo.signatureImagePath,
         highestEducation = professionalInfo.highestEducation,
+        university = professionalInfo.university,
+        fieldOfStudy = professionalInfo.fieldOfStudy,
         yearsOfExperience = professionalInfo.yearsOfExperience,
         keySkills = professionalInfo.keySkills,
         currentPosition = professionalInfo.currentPosition,
@@ -86,6 +93,10 @@ class LocalLetterRepository(private val dao: LetterDao) {
         companyAddress = jobInfo.companyAddress,
         jobDescription = jobInfo.jobDescription,
         jobUrl = jobInfo.jobUrl,
+        experienceTypeName = jobInfo.experienceType.name,
+        experienceYears = jobInfo.experienceYears,
+        previousCompany = jobInfo.previousCompany,
+        relatedPosition = jobInfo.relatedPosition,
         targetCountryName = targetCountry.name,
         targetLanguageName = targetLanguage.name,
         regionalStandardName = regionalStandard.name,
@@ -113,6 +124,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
         ),
         professionalInfo = ProfessionalInfo(
             highestEducation = highestEducation,
+            university = university,
+            fieldOfStudy = fieldOfStudy,
             yearsOfExperience = yearsOfExperience,
             keySkills = keySkills,
             currentPosition = currentPosition
@@ -122,7 +135,12 @@ class LocalLetterRepository(private val dao: LetterDao) {
             companyName = companyName,
             companyAddress = companyAddress,
             jobDescription = jobDescription,
-            jobUrl = jobUrl
+            jobUrl = jobUrl,
+            experienceType = ExperienceMatchType.entries.firstOrNull { it.name == experienceTypeName }
+                ?: ExperienceMatchType.NO,
+            experienceYears = experienceYears,
+            previousCompany = previousCompany,
+            relatedPosition = relatedPosition
         ),
         targetCountry = TargetCountry.fromNameOrDefault(targetCountryName),
         targetLanguage = TargetLanguage.entries.firstOrNull { it.name == targetLanguageName } ?: TargetLanguage.ENGLISH,

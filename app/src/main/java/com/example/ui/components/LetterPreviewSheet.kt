@@ -1,21 +1,17 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.ai.LetterParser
 import com.example.model.DocumentLayoutConfig
 import com.example.model.FontScale
+import com.example.model.JobInfo
 import com.example.model.MarginSize
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
@@ -41,7 +38,6 @@ import com.example.model.RegionalStandard
 import com.example.model.SignatureMode
 import com.example.ui.theme.CaveatSignatureFamily
 import com.example.ui.theme.InterFamily
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlusJakartaSansFamily
 import java.io.File
 
@@ -52,41 +48,42 @@ fun LetterPreviewSheet(
     professionalInfo: ProfessionalInfo,
     regionalStandard: RegionalStandard,
     layoutConfig: DocumentLayoutConfig,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    jobInfo: JobInfo = JobInfo()
 ) {
     val parsed = remember(letterText) { LetterParser.parse(letterText) }
     val horizontalPad = when (layoutConfig.marginSize) {
-        MarginSize.COMPACT -> 18.dp
-        MarginSize.STANDARD -> 24.dp
-        MarginSize.WIDE -> 30.dp
+        MarginSize.COMPACT -> 16.dp
+        MarginSize.STANDARD -> 20.dp
+        MarginSize.WIDE -> 24.dp
     }
     val verticalPad = when (layoutConfig.marginSize) {
-        MarginSize.COMPACT -> 18.dp
-        MarginSize.STANDARD -> 24.dp
-        MarginSize.WIDE -> 28.dp
+        MarginSize.COMPACT -> 16.dp
+        MarginSize.STANDARD -> 20.dp
+        MarginSize.WIDE -> 24.dp
     }
     val bodySp = when (layoutConfig.fontScale) {
-        FontScale.SMALL -> 13.sp
+        FontScale.SMALL -> 14.5.sp
+        FontScale.MEDIUM -> 16.sp
+        FontScale.LARGE -> 17.5.sp
+    }
+    val metaSp = when (layoutConfig.fontScale) {
+        FontScale.SMALL -> 13.5.sp
         FontScale.MEDIUM -> 14.5.sp
         FontScale.LARGE -> 16.sp
     }
-    val metaSp = when (layoutConfig.fontScale) {
-        FontScale.SMALL -> 12.sp
-        FontScale.MEDIUM -> 13.sp
-        FontScale.LARGE -> 14.sp
-    }
     val nameSp = when (layoutConfig.fontScale) {
-        FontScale.SMALL -> 17.sp
-        FontScale.MEDIUM -> 19.sp
-        FontScale.LARGE -> 21.sp
+        FontScale.SMALL -> 14.sp
+        FontScale.MEDIUM -> 15.5.sp
+        FontScale.LARGE -> 17.sp
     }
-    val lineHeightSp = (bodySp.value * 1.55f).sp
+    val lineHeightSp = (bodySp.value * 1.48f).sp
     val accentColor = Color(layoutConfig.accentPalette.hex)
 
-    val paperInk = Color(0xFF0F172A)
-    val paperBody = Color(0xFF1E293B)
-    val paperMuted = Color(0xFF475569)
-    val paperDivider = Color(0xFFE2E8F0)
+    val paperInk = Color(0xFF000000)
+    val paperBody = Color(0xFF0A0A0A)
+    val paperMuted = Color(0xFF141414)
+    val paperDivider = Color(0xFFCBD5E1)
 
     val signatureBitmap = remember(personalInfo.signatureImagePath) {
         if (personalInfo.signatureImagePath.isNotBlank() && File(personalInfo.signatureImagePath).exists()) {
@@ -106,254 +103,98 @@ fun LetterPreviewSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(4.dp)
                     .background(accentColor)
             )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad, vertical = verticalPad),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val cleanDate = LetterParser.stripMarkdownAndHtml(parsed.date)
-                val cleanEmployer = LetterParser.stripMarkdownAndHtml(parsed.employer)
-                val cleanSubject = LetterParser.stripMarkdownAndHtml(parsed.subject)
-                val cleanSalutation = LetterParser.stripMarkdownAndHtml(parsed.salutation)
+                val cleanDate = LetterParser.fallbackFormattedDate(parsed.date)
+                val employerLines = remember(parsed.employer, jobInfo.companyName, jobInfo.companyAddress) {
+                    LetterParser.formatEmployerLines(
+                        employer = parsed.employer,
+                        fallbackCompanyName = jobInfo.companyName,
+                        fallbackCompanyAddress = jobInfo.companyAddress
+                    )
+                }
+                val rawSubject = LetterParser.stripMarkdownAndHtml(parsed.subject)
+                val cleanSubject = if (rawSubject.isNotBlank()) {
+                    LetterParser.formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+                } else {
+                    ""
+                }
                 val cleanBody = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else letterText)
                 val cleanClosing = LetterParser.stripMarkdownAndHtml(parsed.closing)
+                val cleanSalutation = LetterParser.resolveSalutation(
+                    rawSalutation = parsed.salutation,
+                    regionalStandard = regionalStandard,
+                    companyName = jobInfo.companyName,
+                    jobTitle = jobInfo.jobTitle,
+                    subject = cleanSubject,
+                    closing = cleanClosing,
+                    body = cleanBody
+                )
 
-                if (!parsed.isParsed) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = personalInfo.fullName,
-                                fontFamily = PlusJakartaSansFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = nameSp,
-                                color = paperInk
-                            )
-                            Text(
-                                text = professionalInfo.currentPosition,
-                                fontFamily = InterFamily,
-                                fontSize = metaSp,
-                                color = paperMuted
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(personalInfo.phone, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                            Text(personalInfo.email, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                            Text(
-                                text = personalInfo.address,
-                                fontFamily = InterFamily,
-                                fontSize = metaSp,
-                                color = paperMuted,
-                                textAlign = TextAlign.End
-                            )
-                        }
+                // Top right: Candidate name, postal address (no location), and date
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = personalInfo.fullName,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = nameSp,
+                        color = paperInk,
+                        textAlign = TextAlign.End
+                    )
+                    LetterParser.formatCandidateAddressLines(personalInfo.address).forEach { line ->
+                        Text(
+                            text = line,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = metaSp,
+                            lineHeight = (metaSp.value * 1.35f).sp,
+                            color = paperBody,
+                            textAlign = TextAlign.End
+                        )
                     }
-                    HorizontalDivider(color = paperDivider)
-                } else {
-                    when (regionalStandard) {
-                        RegionalStandard.EAST_AFRICAN_FORMAL -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.End
-                            ) {
-                                Text(
-                                    text = personalInfo.fullName,
-                                    fontFamily = PlusJakartaSansFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = nameSp,
-                                    color = paperInk,
-                                    textAlign = TextAlign.End
-                                )
-                                LetterParser.formatAddressLines(personalInfo.address).forEach { line ->
-                                    Text(
-                                        text = line,
-                                        fontFamily = InterFamily,
-                                        fontSize = metaSp,
-                                        color = paperBody,
-                                        textAlign = TextAlign.End
-                                    )
-                                }
-                                if (cleanDate.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = cleanDate,
-                                        fontFamily = InterFamily,
-                                        fontSize = metaSp,
-                                        color = paperMuted,
-                                        textAlign = TextAlign.End
-                                    )
-                                }
-                            }
-                            if (cleanEmployer.isNotBlank()) {
-                                Text(
-                                    text = cleanEmployer,
-                                    fontFamily = InterFamily,
-                                    fontSize = metaSp,
-                                    lineHeight = (metaSp.value * 1.4f).sp,
-                                    color = paperBody
-                                )
-                            }
-                            if (cleanSubject.isNotBlank()) {
-                                Text(
-                                    text = cleanSubject.uppercase(),
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = bodySp,
-                                    color = paperInk,
-                                    textDecoration = TextDecoration.Underline
-                                )
-                            }
-                        }
+                    if (cleanDate.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = cleanDate,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = metaSp,
+                            color = paperMuted,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                }
 
-                        RegionalStandard.NORTH_AMERICAN_ATS -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = personalInfo.fullName.uppercase(),
-                                    fontFamily = PlusJakartaSansFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = nameSp,
-                                    color = paperInk
-                                )
-                                Text(
-                                    text = professionalInfo.currentPosition,
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = metaSp,
-                                    color = paperBody
-                                )
-                                Text(
-                                    text = listOf(personalInfo.address, personalInfo.phone, personalInfo.email)
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(" • "),
-                                    fontFamily = InterFamily,
-                                    fontSize = metaSp,
-                                    color = paperMuted
-                                )
-                            }
-                            HorizontalDivider(color = paperDivider)
-                            if (cleanDate.isNotBlank()) {
-                                Text(cleanDate, fontFamily = InterFamily, fontSize = metaSp, color = paperMuted)
-                            }
-                            if (cleanEmployer.isNotBlank()) {
-                                Text(cleanEmployer, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                            }
-                        }
-
-                        RegionalStandard.GULF_PROFESSIONAL -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = personalInfo.fullName,
-                                        fontFamily = PlusJakartaSansFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = nameSp,
-                                        color = paperInk
-                                    )
-                                    Text(
-                                        text = professionalInfo.currentPosition.uppercase(),
-                                        fontFamily = InterFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = (metaSp.value - 1f).sp,
-                                        color = paperMuted
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(personalInfo.phone, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                                    Text(personalInfo.email, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                                    Text(personalInfo.address, fontFamily = InterFamily, fontSize = metaSp, color = paperMuted, textAlign = TextAlign.End)
-                                }
-                            }
-                            HorizontalDivider(thickness = 1.5.dp, color = paperInk)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Text(
-                                    text = cleanEmployer,
-                                    fontFamily = InterFamily,
-                                    fontSize = metaSp,
-                                    color = paperBody,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (cleanDate.isNotBlank()) {
-                                    Text(
-                                        text = cleanDate,
-                                        fontFamily = InterFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = metaSp,
-                                        color = paperMuted
-                                    )
-                                }
-                            }
-                            if (cleanSubject.isNotBlank()) {
-                                HorizontalDivider(color = paperDivider)
-                                Text(
-                                    text = cleanSubject.uppercase(),
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = metaSp,
-                                    color = paperInk
-                                )
-                                HorizontalDivider(color = paperDivider)
-                            }
-                        }
-
-                        RegionalStandard.UK_PROFESSIONAL,
-                        RegionalStandard.EUROPEAN_CORPORATE -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = personalInfo.fullName,
-                                        fontFamily = PlusJakartaSansFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = nameSp,
-                                        color = paperInk
-                                    )
-                                    Text(
-                                        text = professionalInfo.currentPosition,
-                                        fontFamily = if (regionalStandard == RegionalStandard.EUROPEAN_CORPORATE) JetBrainsMonoFamily else InterFamily,
-                                        fontSize = metaSp,
-                                        color = paperMuted
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("${personalInfo.phone} | ${personalInfo.email}", fontFamily = InterFamily, fontSize = metaSp, color = paperBody, textAlign = TextAlign.End)
-                                    Text(personalInfo.address, fontFamily = InterFamily, fontSize = metaSp, color = paperMuted, textAlign = TextAlign.End)
-                                }
-                            }
-                            HorizontalDivider(color = paperDivider)
-                            if (cleanDate.isNotBlank()) {
-                                Text(
-                                    text = cleanDate.uppercase(),
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (metaSp.value - 0.5f).sp,
-                                    color = paperMuted
-                                )
-                            }
-                            if (cleanEmployer.isNotBlank()) {
-                                Text(cleanEmployer, fontFamily = InterFamily, fontSize = metaSp, color = paperBody)
-                            }
+                // Left: Company / institution address only
+                if (employerLines.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        employerLines.forEachIndexed { index, line ->
+                            Text(
+                                text = line,
+                                fontFamily = InterFamily,
+                                fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = metaSp,
+                                lineHeight = (metaSp.value * 1.35f).sp,
+                                color = if (index == 0) paperInk else paperBody
+                            )
                         }
                     }
                 }
 
+                // Salutation above REF: subject line
                 if (cleanSalutation.isNotBlank()) {
                     Text(
                         text = cleanSalutation,
@@ -364,13 +205,33 @@ fun LetterPreviewSheet(
                     )
                 }
 
-                Text(
-                    text = cleanBody,
-                    fontFamily = InterFamily,
-                    fontSize = bodySp,
-                    lineHeight = lineHeightSp,
-                    color = paperBody
-                )
+                if (cleanSubject.isNotBlank()) {
+                    Text(
+                        text = cleanSubject.uppercase(),
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = bodySp,
+                        letterSpacing = 0.3.sp,
+                        color = paperInk,
+                        textDecoration = TextDecoration.Underline
+                    )
+                }
+
+                val paragraphs = remember(cleanBody) {
+                    cleanBody.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }
+                }
+                paragraphs.forEach { paragraph ->
+                    val isRefHeading = LetterParser.isSubjectLine(paragraph) && !paragraph.contains('\n')
+                    Text(
+                        text = paragraph,
+                        fontFamily = InterFamily,
+                        fontWeight = if (isRefHeading) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = bodySp,
+                        lineHeight = lineHeightSp,
+                        color = if (isRefHeading) paperInk else paperBody,
+                        textDecoration = if (isRefHeading) TextDecoration.Underline else TextDecoration.None
+                    )
+                }
 
                 if (cleanClosing.isNotBlank()) {
                     Text(
@@ -423,20 +284,23 @@ fun LetterPreviewSheet(
                         fontSize = bodySp,
                         color = paperInk
                     )
-                    if (regionalStandard == RegionalStandard.EAST_AFRICAN_FORMAL) {
+                    if (personalInfo.phone.isNotBlank() || personalInfo.email.isNotBlank()) {
+                        val contactLines = buildList {
+                            if (personalInfo.phone.isNotBlank()) add("Phone: ${personalInfo.phone}")
+                            if (personalInfo.email.isNotBlank()) add("Email: ${personalInfo.email}")
+                        }.joinToString("\n")
                         Text(
-                            text = "Phone: ${personalInfo.phone}\nEmail: ${personalInfo.email}",
+                            text = contactLines,
                             fontFamily = InterFamily,
                             fontSize = metaSp,
                             lineHeight = (metaSp.value * 1.35f).sp,
                             color = paperMuted
                         )
-                    } else {
+                    } else if (regionalStandard != RegionalStandard.EAST_AFRICAN_FORMAL && professionalInfo.currentPosition.isNotBlank()) {
                         Text(
-                            text = "APPLICANT PROFILE",
+                            text = professionalInfo.currentPosition,
                             fontFamily = InterFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = (metaSp.value - 1.5f).sp,
+                            fontSize = metaSp,
                             color = paperMuted
                         )
                     }

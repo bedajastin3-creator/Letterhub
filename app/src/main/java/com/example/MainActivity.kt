@@ -134,7 +134,8 @@ fun LetterHubAppRoot(
                 professionalInfo = payload.professionalInfo,
                 letterText = payload.letterText,
                 standard = payload.regionalStandard,
-                layoutConfig = payload.layoutConfig
+                layoutConfig = payload.layoutConfig,
+                jobInfo = state.currentPackage?.jobInfo ?: state.jobInfo
             )
             viewModel.showMessage(if (ok) "PDF saved successfully" else "Failed to write PDF file")
         }
@@ -273,7 +274,8 @@ fun LetterHubAppRoot(
                             professionalInfo = state.professionalInfo,
                             letterText = text,
                             standard = currentPkg.regionalStandard,
-                            layoutConfig = state.layoutConfig
+                            layoutConfig = state.layoutConfig,
+                            jobInfo = currentPkg.jobInfo
                         )
                         if (shareUri != null) {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -295,7 +297,8 @@ fun LetterHubAppRoot(
                             professionalInfo = state.professionalInfo,
                             letterText = text,
                             standard = currentPkg.regionalStandard,
-                            layoutConfig = state.layoutConfig
+                            layoutConfig = state.layoutConfig,
+                            jobInfo = currentPkg.jobInfo
                         )
                     },
                     onCopyTextClick = { plainText ->

@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">LetterHub</string>
-    <string name="brand_subtitle">JobsReport.online Letter Studio</string>
+    <string name="brand_subtitle">Professional Letter Studio</string>
     <string name="live_backend_badge">Connected to coverletter.jobsreport.online</string>
     <string name="saved_letters">Saved Letters</string>
     <string name="new_letter">New Letter</string>

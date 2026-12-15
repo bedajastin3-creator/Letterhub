@@ -142,11 +142,19 @@ data class PersonalInfo(
     val signatureImagePath: String = ""
 )
 
+enum class ExperienceMatchType(val label: String) {
+    YES("Yes"),
+    RELATED("Related"),
+    NO("No")
+}
+
 data class ProfessionalInfo(
     val highestEducation: String = "Bachelor's Degree",
-    val yearsOfExperience: Int = 3,
+    val university: String = "",
+    val fieldOfStudy: String = "",
+    val yearsOfExperience: Int = 0,
     val keySkills: String = "",
-    val currentPosition: String = "Jobseeker"
+    val currentPosition: String = ""
 )
 
 data class JobInfo(
@@ -154,7 +162,11 @@ data class JobInfo(
     val companyName: String = "",
     val companyAddress: String = "",
     val jobDescription: String = "",
-    val jobUrl: String = ""
+    val jobUrl: String = "",
+    val experienceType: ExperienceMatchType = ExperienceMatchType.NO,
+    val experienceYears: Int = 1,
+    val previousCompany: String = "",
+    val relatedPosition: String = ""
 )
 
 data class AtsAnalysis(
@@ -184,9 +196,9 @@ enum class MarginSize(val label: String) {
 }
 
 enum class FontScale(val label: String) {
-    SMALL("Compact Serif/Sans"),
-    MEDIUM("Standard Readable"),
-    LARGE("Large Executive")
+    SMALL("Compact (10.8pt)"),
+    MEDIUM("Clear Readable (11.8pt)"),
+    LARGE("Large Bold (12.6pt)")
 }
 
 enum class AccentPalette(val label: String, val hex: Long) {
@@ -203,9 +215,17 @@ enum class SignatureMode {
 
 data class DocumentLayoutConfig(
     val marginSize: MarginSize = MarginSize.COMPACT,
-    val fontScale: FontScale = FontScale.SMALL,
+    val fontScale: FontScale = FontScale.MEDIUM,
     val signatureMode: SignatureMode = SignatureMode.TYPED,
     val accentPalette: AccentPalette = AccentPalette.ROYAL_BLUE
+)
+
+data class EditableLetterFields(
+    val employer: String = "",
+    val salutation: String = "",
+    val subject: String = "",
+    val body: String = "",
+    val closing: String = ""
 )
 
 data class GeneratedLetterPackage(

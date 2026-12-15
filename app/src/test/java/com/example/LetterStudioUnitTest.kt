@@ -2,6 +2,9 @@ package com.example
 
 import com.example.data.ai.LetterParser
 import com.example.data.remote.JOBSREPORT_BASE_URL
+import com.example.model.JobInfo
+import com.example.model.PersonalInfo
+import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.TargetCountry
 import org.junit.Assert.assertEquals
@@ -55,5 +58,149 @@ class LetterStudioUnitTest {
         assertTrue(!stripped.contains("<!--"))
         assertTrue(stripped.contains("REF: APPLICATION"))
         assertTrue(stripped.contains("Hello world"))
+    }
+
+    @Test
+    fun `formatEmployerLines keeps only company and institution address lines`() {
+        val lines = LetterParser.formatEmployerLines(
+            employer = "The HR Manager,\nCRDB Bank\nP.Box: 1414\nDar es Salaam, Tanzania"
+        )
+        assertEquals(listOf("CRDB Bank", "P.Box: 1414", "Dar es Salaam, Tanzania"), lines)
+    }
+
+    @Test
+    fun `formatEmployerLines prepends company name when missing from employer section`() {
+        val lines = LetterParser.formatEmployerLines(
+            employer = "P.o.Box 1412\nDodoma",
+            fallbackCompanyName = "Vodafone Tanzania",
+            fallbackCompanyAddress = "P.o.Box 1412, Dodoma"
+        )
+        assertEquals(listOf("Vodafone Tanzania", "P.o.Box 1412", "Dodoma"), lines)
+    }
+
+    @Test
+    fun `formatCandidateAddressLines omits location name before PO Box`() {
+        val lines = LetterParser.formatCandidateAddressLines("Mikocheni B, P.o.Box 1231, Dodoma")
+        assertEquals(listOf("P.o.Box 1231", "Dodoma"), lines)
+    }
+
+    @Test
+    fun `isSubjectLine matches Ref and Yah headings case insensitively`() {
+        assertTrue(LetterParser.isSubjectLine("Ref: Application for Software Developer"))
+        assertTrue(LetterParser.isSubjectLine("REF: APPLICATION FOR ACCOUNTANT"))
+        assertTrue(LetterParser.isSubjectLine("YAH: MAOMBI YA NAFASI YA KAZI"))
+    }
+
+    @Test
+    fun `resolveSalutation replaces generic Dear Hiring Manager and varies by role`() {
+        val salutation = LetterParser.resolveSalutation(
+            rawSalutation = "Dear Hiring Manager,",
+            regionalStandard = RegionalStandard.EAST_AFRICAN_FORMAL,
+            companyName = "Vodafone Tanzania",
+            jobTitle = "Systems Analyst",
+            subject = "REF: APPLICATION FOR SYSTEMS ANALYST"
+        )
+        assertTrue(salutation != "Dear Hiring Manager,")
+        assertTrue(salutation.startsWith("Dear "))
+
+        val swahiliSalutation = LetterParser.resolveSalutation(
+            rawSalutation = "",
+            regionalStandard = RegionalStandard.EAST_AFRICAN_FORMAL,
+            subject = "YAH: MAOMBI YA NAFASI YA KAZI",
+            closing = "Wako mwaminifu,"
+        )
+        assertEquals("", swahiliSalutation)
+    }
+
+    @Test
+    fun `formatSubjectHeading produces professional position wording`() {
+        assertEquals(
+            "REF: APPLICATION FOR THE POSITION OF ACCOUNTANT",
+            LetterParser.formatSubjectHeading("REF: APPLICATION FOR ACCOUNTANT", "Accountant")
+        )
+        assertEquals(
+            "REF: APPLICATION FOR ACCOUNTANT POSITION",
+            LetterParser.formatSubjectHeading("REF: APPLICATION FOR ACCOUNTANT POSITION", "Accountant")
+        )
+        assertEquals(
+            "YAH: MAOMBI YA NAFASI YA MHASIBU",
+            LetterParser.formatSubjectHeading("YAH: MAOMBI YA NAFASI YA MHASIBU", "Accountant")
+        )
+    }
+
+    @Test
+    fun `sanitizeNoExperienceClaims strips prior experience sentences cleanly`() {
+        val body = "I hold a Bachelor of Education in Special Needs from University of Dodoma. " +
+            "With 3 years of experience as an Accountant, I delivered great results. " +
+            "Although I have no prior work experience in this area, I learn fast. " +
+            "I am eager to apply my academic training to your institution."
+        val sanitized = LetterParser.sanitizeNoExperienceClaims(body)
+        assertTrue(sanitized.contains("Bachelor of Education in Special Needs"))
+        assertTrue(!sanitized.contains("3 years of experience"))
+        assertTrue(!sanitized.contains("no prior work experience"))
+        assertTrue(sanitized.contains("eager to apply my academic training"))
+    }
+
+    @Test
+    fun `structured edit round trip preserves letter arrangement and markers`() {
+        val original = """
+            <!-- SECTION_APPLICANT -->
+            Jastin Beda
+            P.O. Box 1231
+            Dodoma
+
+            <!-- SECTION_DATE -->
+            15 December 2026
+
+            <!-- SECTION_EMPLOYER -->
+            CRDB Bank
+            P.O. Box 1414
+            Dar es Salaam
+
+            <!-- SECTION_SUBJECT -->
+            REF: APPLICATION FOR THE POSITION OF ACCOUNTANT
+
+            <!-- SECTION_SALUTATION -->
+            Dear Sir/Madam,
+
+            <!-- SECTION_BODY -->
+            First paragraph.
+
+            <!-- SECTION_CLOSING -->
+            Yours sincerely,
+
+            <!-- SECTION_SIGNATURE -->
+            Jastin Beda
+        """.trimIndent()
+
+        val personal = PersonalInfo(fullName = "Jastin Beda", address = "P.O. Box 1231, Dodoma")
+        val job = JobInfo(jobTitle = "Accountant", companyName = "CRDB Bank")
+
+        val extracted = LetterParser.extractEditableFields(original, RegionalStandard.EAST_AFRICAN_FORMAL, job)
+        val modified = extracted.copy(
+            employer = "NMB Bank Plc\nP.O. Box 9213\nDar es Salaam",
+            salutation = "Dear Human Resources Manager,",
+            body = "Updated opening paragraph.\n\nAdded second detailed paragraph with achievements.",
+            closing = "Yours faithfully,"
+        )
+
+        val rebuilt = LetterParser.applyEditableFields(original, modified, personal)
+        val reparsed = LetterParser.parse(rebuilt)
+
+        assertTrue(reparsed.isParsed)
+        assertEquals("15 December 2026", reparsed.date)
+        assertEquals("Dear Human Resources Manager,", reparsed.salutation)
+        assertEquals("REF: APPLICATION FOR THE POSITION OF ACCOUNTANT", reparsed.subject)
+        assertEquals("Updated opening paragraph.\n\nAdded second detailed paragraph with achievements.", reparsed.body)
+        assertEquals("Yours faithfully,", reparsed.closing)
+        assertEquals(
+            listOf("NMB Bank Plc", "P.O. Box 9213", "Dar es Salaam"),
+            LetterParser.formatEmployerLines(reparsed.employer, job.companyName, job.companyAddress)
+        )
+
+        val readable = LetterParser.toPlainReadableText(rebuilt, personal, ProfessionalInfo(), RegionalStandard.EAST_AFRICAN_FORMAL, job)
+        assertTrue(!readable.contains("<!--"))
+        assertTrue(readable.contains("NMB Bank Plc"))
+        assertTrue(readable.contains("Added second detailed paragraph"))
     }
 }

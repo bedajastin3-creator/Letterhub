@@ -10,8 +10,9 @@ import com.example.data.local.LetterHubDatabase
 import com.example.data.local.LocalLetterRepository
 import com.example.data.remote.LiveBackendRepository
 import com.example.model.AccentPalette
-import com.example.model.CuratedJobOpportunity
 import com.example.model.DocumentLayoutConfig
+import com.example.model.EditableLetterFields
+import com.example.model.ExperienceMatchType
 import com.example.model.FontScale
 import com.example.model.GeneratedLetterPackage
 import com.example.model.JobInfo
@@ -49,10 +50,6 @@ data class LetterStudioUiState(
     val targetCountry: TargetCountry = TargetCountry.TANZANIA,
     val targetLanguage: TargetLanguage = TargetLanguage.ENGLISH,
     val formErrors: Map<String, String> = emptyMap(),
-    val curatedJobs: List<CuratedJobOpportunity> = emptyList(),
-    val isLoadingCuratedJobs: Boolean = false,
-    val curatedJobsError: String? = null,
-    val selectedOpportunityId: String? = null,
     val isImportingUrl: Boolean = false,
     val urlImportError: String? = null,
     val isGenerating: Boolean = false,
@@ -63,6 +60,7 @@ data class LetterStudioUiState(
     val isEditing: Boolean = false,
     val editedApplicationText: String = "",
     val editedCoverText: String = "",
+    val editableFields: EditableLetterFields = EditableLetterFields(),
     val layoutConfig: DocumentLayoutConfig = DocumentLayoutConfig(),
     val showArchiveSheet: Boolean = false,
     val archiveSearchQuery: String = "",
@@ -120,27 +118,6 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 }
                 if (personal.email.isNotBlank()) {
                     syncHistoryFromCloud(personal.email)
-                }
-            }
-        }
-        refreshCuratedJobs()
-    }
-
-    fun refreshCuratedJobs() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingCuratedJobs = true, curatedJobsError = null) }
-            try {
-                val jobs = liveBackend.fetchCuratedJobs()
-                _uiState.update { it.copy(curatedJobs = jobs, isLoadingCuratedJobs = false) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to fetch live curated jobs", e)
-                _uiState.update {
-                    it.copy(
-                        isLoadingCuratedJobs = false,
-                        curatedJobsError = e.localizedMessage ?: "Unable to reach JobsReport API"
-                    )
                 }
             }
         }
@@ -202,7 +179,12 @@ class LetterStudioViewModel @JvmOverloads constructor(
         _uiState.update { state ->
             state.copy(
                 jobInfo = updated,
-                formErrors = state.formErrors - "jobTitle" - "companyName" - "jobDescription",
+                formErrors = state.formErrors -
+                    "jobTitle" -
+                    "companyName" -
+                    "jobDescription" -
+                    "previousCompany" -
+                    "relatedPosition",
                 urlImportError = null
             )
         }
@@ -214,18 +196,6 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun selectTargetLanguage(language: TargetLanguage) {
         _uiState.update { it.copy(targetLanguage = language) }
-    }
-
-    fun applyCuratedOpportunity(opportunity: CuratedJobOpportunity) {
-        _uiState.update { state ->
-            state.copy(
-                jobInfo = opportunity.jobInfo,
-                targetCountry = opportunity.suggestedCountry,
-                selectedOpportunityId = opportunity.id,
-                formErrors = state.formErrors - "jobTitle" - "companyName" - "jobDescription",
-                snackbarMessage = "Loaded ${opportunity.jobInfo.companyName} role from JobsReport API"
-            )
-        }
     }
 
     fun importJobFromUrl() {
@@ -241,14 +211,15 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 _uiState.update { state ->
                     state.copy(
                         isImportingUrl = false,
-                        jobInfo = imported.copy(
+                        jobInfo = state.jobInfo.copy(
                             jobTitle = imported.jobTitle.ifBlank { state.jobInfo.jobTitle },
                             companyName = imported.companyName.ifBlank { state.jobInfo.companyName },
                             companyAddress = imported.companyAddress.ifBlank { state.jobInfo.companyAddress },
-                            jobDescription = imported.jobDescription.ifBlank { state.jobInfo.jobDescription }
+                            jobDescription = imported.jobDescription.ifBlank { state.jobInfo.jobDescription },
+                            jobUrl = url
                         ),
                         formErrors = state.formErrors - "jobTitle" - "companyName" - "jobDescription",
-                        snackbarMessage = "Job details imported from URL via live AI"
+                        snackbarMessage = "Job details imported from URL"
                     )
                 }
             } catch (e: CancellationException) {
@@ -329,9 +300,14 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         currentPackage = pkg,
                         activeTab = StudioTab.APPLICATION,
                         isEditing = false,
-                        editedApplicationText = LetterParser.stripComments(pkg.applicationLetter),
-                        editedCoverText = LetterParser.stripComments(pkg.coverLetter),
-                        snackbarMessage = "Application Letters prepared via live backend"
+                        editedApplicationText = pkg.applicationLetter,
+                        editedCoverText = pkg.coverLetter,
+                        editableFields = LetterParser.extractEditableFields(
+                            rawLetter = pkg.applicationLetter,
+                            regionalStandard = pkg.regionalStandard,
+                            jobInfo = pkg.jobInfo
+                        ),
+                        snackbarMessage = "Application Letters prepared"
                     )
                 }
             } catch (e: CancellationException) {
@@ -355,7 +331,16 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun selectStudioTab(tab: StudioTab) {
-        _uiState.update { it.copy(activeTab = tab, isEditing = false) }
+        _uiState.update { state ->
+            val pkg = state.currentPackage
+            val activeRaw = if (tab == StudioTab.COVER) state.editedCoverText else state.editedApplicationText
+            val fields = if (pkg != null && tab != StudioTab.ATS_INSIGHTS) {
+                LetterParser.extractEditableFields(activeRaw, pkg.regionalStandard, pkg.jobInfo)
+            } else {
+                state.editableFields
+            }
+            state.copy(activeTab = tab, isEditing = false, editableFields = fields)
+        }
     }
 
     fun toggleEditMode() {
@@ -365,25 +350,56 @@ class LetterStudioViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     isEditing = false,
-                    snackbarMessage = "Changes saved to your archive"
+                    snackbarMessage = "Changes saved with formatting preserved"
                 )
             }
         } else {
+            val pkg = current.currentPackage
+            val activeRaw = if (current.activeTab == StudioTab.COVER) {
+                current.editedCoverText
+            } else {
+                current.editedApplicationText
+            }
+            val fields = if (pkg != null) {
+                LetterParser.extractEditableFields(activeRaw, pkg.regionalStandard, pkg.jobInfo)
+            } else {
+                current.editableFields
+            }
             _uiState.update { state ->
                 state.copy(
                     isEditing = true,
-                    editedApplicationText = LetterParser.stripComments(state.editedApplicationText),
-                    editedCoverText = LetterParser.stripComments(state.editedCoverText)
+                    editableFields = fields
                 )
             }
         }
     }
 
-    fun updateActiveEditedText(newText: String) {
+    fun updateEditableFields(transform: (EditableLetterFields) -> EditableLetterFields) {
         _uiState.update { state ->
+            val updatedFields = transform(state.editableFields)
             when (state.activeTab) {
-                StudioTab.APPLICATION -> state.copy(editedApplicationText = newText)
-                StudioTab.COVER -> state.copy(editedCoverText = newText)
+                StudioTab.APPLICATION -> {
+                    val rebuilt = LetterParser.applyEditableFields(
+                        originalRawLetter = state.editedApplicationText,
+                        fields = updatedFields,
+                        personalInfo = state.personalInfo
+                    )
+                    state.copy(
+                        editableFields = updatedFields,
+                        editedApplicationText = rebuilt
+                    )
+                }
+                StudioTab.COVER -> {
+                    val rebuilt = LetterParser.applyEditableFields(
+                        originalRawLetter = state.editedCoverText,
+                        fields = updatedFields,
+                        personalInfo = state.personalInfo
+                    )
+                    state.copy(
+                        editableFields = updatedFields,
+                        editedCoverText = rebuilt
+                    )
+                }
                 StudioTab.ATS_INSIGHTS -> state
             }
         }
@@ -394,11 +410,21 @@ class LetterStudioViewModel @JvmOverloads constructor(
         _uiState.update { state ->
             when (state.activeTab) {
                 StudioTab.APPLICATION -> state.copy(
-                    editedApplicationText = LetterParser.stripComments(pkg.originalApplicationLetter),
+                    editedApplicationText = pkg.originalApplicationLetter,
+                    editableFields = LetterParser.extractEditableFields(
+                        pkg.originalApplicationLetter,
+                        pkg.regionalStandard,
+                        pkg.jobInfo
+                    ),
                     snackbarMessage = "Original Application Letter restored"
                 )
                 StudioTab.COVER -> state.copy(
-                    editedCoverText = LetterParser.stripComments(pkg.originalCoverLetter),
+                    editedCoverText = pkg.originalCoverLetter,
+                    editableFields = LetterParser.extractEditableFields(
+                        pkg.originalCoverLetter,
+                        pkg.regionalStandard,
+                        pkg.jobInfo
+                    ),
                     snackbarMessage = "Original Cover Letter restored"
                 )
                 StudioTab.ATS_INSIGHTS -> state
@@ -442,8 +468,13 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 isInStudio = true,
                 activeTab = StudioTab.APPLICATION,
                 isEditing = false,
-                editedApplicationText = LetterParser.stripComments(pkg.applicationLetter),
-                editedCoverText = LetterParser.stripComments(pkg.coverLetter),
+                editedApplicationText = pkg.applicationLetter,
+                editedCoverText = pkg.coverLetter,
+                editableFields = LetterParser.extractEditableFields(
+                    pkg.applicationLetter,
+                    pkg.regionalStandard,
+                    pkg.jobInfo
+                ),
                 showArchiveSheet = false,
                 snackbarMessage = "Loaded ${pkg.jobInfo.companyName} application"
             )
@@ -472,7 +503,6 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 activeStep = if (hasProfile) 2 else 0,
                 isInStudio = false,
                 jobInfo = JobInfo(),
-                selectedOpportunityId = null,
                 currentPackage = null,
                 isEditing = false,
                 formErrors = emptyMap(),
@@ -530,12 +560,23 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 errors["email"] = "Enter a valid email address"
             }
             if (state.personalInfo.phone.isBlank()) errors["phone"] = "Phone number is required"
-            if (state.personalInfo.address.isBlank()) errors["address"] = "Physical address is required"
+            if (state.personalInfo.address.isBlank()) errors["address"] = "Postal address is required"
         }
 
         if (step == 2) {
             if (state.jobInfo.jobTitle.isBlank()) errors["jobTitle"] = "Target job title is required"
             if (state.jobInfo.companyName.isBlank()) errors["companyName"] = "Company name is required"
+            if (state.jobInfo.experienceType == ExperienceMatchType.YES && state.jobInfo.previousCompany.isBlank()) {
+                errors["previousCompany"] = "Enter the company where you worked"
+            }
+            if (state.jobInfo.experienceType == ExperienceMatchType.RELATED) {
+                if (state.jobInfo.relatedPosition.isBlank()) {
+                    errors["relatedPosition"] = "Enter your related position (e.g. Customer Care)"
+                }
+                if (state.jobInfo.previousCompany.isBlank()) {
+                    errors["previousCompany"] = "Enter the company where you worked"
+                }
+            }
             if (state.jobInfo.jobDescription.trim().length < 20) {
                 errors["jobDescription"] = "Enter at least 20 characters of the job description"
             }

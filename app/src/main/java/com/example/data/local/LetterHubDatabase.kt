@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [CandidateProfileEntity::class, LetterRecordEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LetterHubDatabase : RoomDatabase() {
@@ -23,7 +23,7 @@ abstract class LetterHubDatabase : RoomDatabase() {
                     context.applicationContext,
                     LetterHubDatabase::class.java,
                     "letterhub_database"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(true).build().also { INSTANCE = it }
             }
         }
     }

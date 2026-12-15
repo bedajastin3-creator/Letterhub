@@ -5,8 +5,9 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import com.example.data.ai.AiRepository
+import com.example.data.ai.LetterParser
 import com.example.model.AtsAnalysis
-import com.example.model.CuratedJobOpportunity
+import com.example.model.ExperienceMatchType
 import com.example.model.GeneratedLetterPackage
 import com.example.model.JobInfo
 import com.example.model.PersonalInfo
@@ -60,33 +61,6 @@ class LiveBackendRepository(
         .build()
         .create(JobsReportApiService::class.java)
 
-    suspend fun fetchCuratedJobs(): List<CuratedJobOpportunity> {
-        val response = api.getCuratedJobs()
-        return response.jobs.mapIndexed { idx, dto ->
-            val suggested = if (dto.companyAddress.orEmpty().contains("Kenya", ignoreCase = true)) {
-                TargetCountry.KENYA
-            } else if (dto.companyAddress.orEmpty().contains("Dubai", ignoreCase = true) ||
-                dto.companyAddress.orEmpty().contains("UAE", ignoreCase = true)
-            ) {
-                TargetCountry.UAE
-            } else {
-                TargetCountry.TANZANIA
-            }
-            CuratedJobOpportunity(
-                id = "live_job_$idx",
-                jobInfo = JobInfo(
-                    jobTitle = dto.jobTitle,
-                    companyName = dto.companyName,
-                    companyAddress = dto.companyAddress.orEmpty(),
-                    jobDescription = dto.jobDescription,
-                    jobUrl = dto.jobUrl.orEmpty()
-                ),
-                suggestedCountry = suggested,
-                tag = dto.companyName.ifBlank { "Partner Listing" }
-            )
-        }
-    }
-
     override suspend fun extractJobFromUrl(url: String): JobInfo {
         val response = api.scrapeJobUrl(ScrapeUrlRequest(url = url))
         if (!response.isSuccessful) {
@@ -115,9 +89,28 @@ class LiveBackendRepository(
         targetLanguage: TargetLanguage,
         onStageUpdate: (String) -> Unit
     ): GeneratedLetterPackage {
-        onStageUpdate("Connecting to coverletter.jobsreport.online AI Studio...")
+        onStageUpdate("Connecting to Letter Studio AI backend...")
         val signatureDataUri = encodeSignatureIfPresent(personalInfo.signatureImagePath)
         val langParam = if (targetLanguage == TargetLanguage.SWAHILI) "Swahili" else "English"
+
+        val educationSummary = buildEducationSummary(professionalInfo)
+        val (effectiveYears, effectiveRole, experienceContextNote) = when (jobInfo.experienceType) {
+            ExperienceMatchType.YES -> Triple(
+                jobInfo.experienceYears.coerceAtLeast(1).toString(),
+                "${jobInfo.jobTitle} at ${jobInfo.previousCompany}",
+                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has ${jobInfo.experienceYears.coerceAtLeast(1)} years of direct experience as ${jobInfo.jobTitle} at ${jobInfo.previousCompany}. Highlight this experience.]"
+            )
+            ExperienceMatchType.RELATED -> Triple(
+                jobInfo.experienceYears.coerceAtLeast(1).toString(),
+                "${jobInfo.relatedPosition} at ${jobInfo.previousCompany}",
+                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has ${jobInfo.experienceYears.coerceAtLeast(1)} years of related experience as ${jobInfo.relatedPosition} at ${jobInfo.previousCompany}. Highlight transferable skills from ${jobInfo.relatedPosition} to ${jobInfo.jobTitle}.]"
+            )
+            ExperienceMatchType.NO -> Triple(
+                "0",
+                professionalInfo.fieldOfStudy.ifBlank { professionalInfo.highestEducation },
+                "\n\n[IMPORTANT INSTRUCTION: Applicant has NO prior work experience in this position. Do NOT mention work experience, years of experience, or previous employers anywhere in the letter. Focus strictly on academic education ($educationSummary), skills, and readiness to contribute.]"
+            )
+        }
 
         val request = GenerateLetterRequest(
             personalInfo = RemotePersonalInfoDto(
@@ -129,16 +122,16 @@ class LiveBackendRepository(
                 signatureImage = signatureDataUri
             ),
             professionalInfo = RemoteProfessionalInfoDto(
-                highestEducation = professionalInfo.highestEducation,
-                yearsOfExperience = professionalInfo.yearsOfExperience.toString(),
+                highestEducation = educationSummary,
+                yearsOfExperience = effectiveYears,
                 keySkills = professionalInfo.keySkills,
-                currentPosition = professionalInfo.currentPosition
+                currentPosition = effectiveRole
             ),
             jobInfo = RemoteJobDto(
                 jobTitle = jobInfo.jobTitle,
                 companyName = jobInfo.companyName,
                 companyAddress = jobInfo.companyAddress,
-                jobDescription = jobInfo.jobDescription,
+                jobDescription = jobInfo.jobDescription + experienceContextNote,
                 jobUrl = jobInfo.jobUrl
             ),
             targetCountry = targetCountry.displayName,
@@ -159,6 +152,17 @@ class LiveBackendRepository(
         }
 
         val standard = mapRegionalStandard(body.regionalStandard, targetCountry)
+        val normalizedApplicationLetter = normalizeGeneratedLetter(
+            rawLetter = body.applicationLetter,
+            standard = standard,
+            jobInfo = jobInfo
+        )
+        val normalizedCoverLetter = if (jobInfo.experienceType == ExperienceMatchType.NO) {
+            sanitizeBodySection(body.coverLetter)
+        } else {
+            body.coverLetter
+        }
+
         val pkg = GeneratedLetterPackage(
             id = body.id?.takeIf { it.isNotBlank() } ?: "letter_${UUID.randomUUID().toString().take(8)}",
             createdAtMillis = parseIsoMillis(body.createdAt),
@@ -167,10 +171,10 @@ class LiveBackendRepository(
             jobInfo = jobInfo,
             targetCountry = targetCountry,
             targetLanguage = targetLanguage,
-            applicationLetter = body.applicationLetter,
-            coverLetter = body.coverLetter,
-            originalApplicationLetter = body.applicationLetter,
-            originalCoverLetter = body.coverLetter,
+            applicationLetter = normalizedApplicationLetter,
+            coverLetter = normalizedCoverLetter,
+            originalApplicationLetter = normalizedApplicationLetter,
+            originalCoverLetter = normalizedCoverLetter,
             atsAnalysis = AtsAnalysis(
                 matchScore = body.atsAnalysis.matchScore,
                 matchingSkills = body.atsAnalysis.matchingSkills,
@@ -182,11 +186,88 @@ class LiveBackendRepository(
         )
 
         if (personalInfo.email.isNotBlank()) {
-            onStageUpdate("Syncing generated letters to your JobsReport cloud archive...")
+            onStageUpdate("Syncing generated letters to your cloud archive...")
             syncLetterToCloud(pkg, signatureDataUri)
         }
 
         return pkg
+    }
+
+    private fun normalizeGeneratedLetter(
+        rawLetter: String,
+        standard: RegionalStandard,
+        jobInfo: JobInfo
+    ): String {
+        val parsed = LetterParser.parse(rawLetter)
+        var result = rawLetter
+
+        val variedSalutation = LetterParser.resolveSalutation(
+            rawSalutation = parsed.salutation,
+            regionalStandard = standard,
+            companyName = jobInfo.companyName,
+            jobTitle = jobInfo.jobTitle,
+            subject = parsed.subject,
+            closing = parsed.closing,
+            body = parsed.body
+        )
+        if (variedSalutation.isNotBlank() && result.contains("<!-- SECTION_SALUTATION -->")) {
+            result = result.replace(
+                Regex("(<!-- SECTION_SALUTATION -->\\s*)([^\\r\\n<]+)"),
+                "$1$variedSalutation"
+            )
+        }
+
+        if (parsed.subject.isNotBlank() && result.contains("<!-- SECTION_SUBJECT -->")) {
+            val formattedSubject = LetterParser.formatSubjectHeading(parsed.subject, jobInfo.jobTitle)
+            if (formattedSubject.isNotBlank()) {
+                result = result.replace(
+                    Regex("(<!-- SECTION_SUBJECT -->\\s*)([^\\r\\n<]+)"),
+                    "$1$formattedSubject"
+                )
+            }
+        }
+
+        if (jobInfo.experienceType == ExperienceMatchType.NO) {
+            result = sanitizeBodySection(result)
+        }
+
+        return result
+    }
+
+    private fun sanitizeBodySection(rawLetter: String): String {
+        val bodyMarker = "<!-- SECTION_BODY -->"
+        val start = rawLetter.indexOf(bodyMarker)
+        if (start == -1) return LetterParser.sanitizeNoExperienceClaims(rawLetter)
+        val contentStart = start + bodyMarker.length
+        val nextMarkerIdx = rawLetter.indexOf("<!-- SECTION_", contentStart)
+        val rawBody = if (nextMarkerIdx != -1) {
+            rawLetter.substring(contentStart, nextMarkerIdx)
+        } else {
+            rawLetter.substring(contentStart)
+        }
+        val sanitized = LetterParser.sanitizeNoExperienceClaims(rawBody.trim())
+        return buildString {
+            append(rawLetter.substring(0, contentStart))
+            append("\n")
+            append(sanitized)
+            append("\n\n")
+            if (nextMarkerIdx != -1) {
+                append(rawLetter.substring(nextMarkerIdx))
+            }
+        }.trim()
+    }
+
+    private fun buildEducationSummary(info: ProfessionalInfo): String {
+        val program = info.fieldOfStudy.trim()
+        val level = info.highestEducation.trim()
+        val uni = info.university.trim()
+        val qualification = when {
+            program.isNotEmpty() && uni.isNotEmpty() -> "$program ($uni)"
+            program.isNotEmpty() -> program
+            uni.isNotEmpty() -> "$level ($uni)"
+            else -> level
+        }
+        return qualification
     }
 
     suspend fun fetchCloudLetterHistory(
@@ -238,9 +319,9 @@ class LiveBackendRepository(
                     fullName = personalInfo.fullName,
                     phone = personalInfo.phone,
                     address = personalInfo.address,
-                    highestEducation = professionalInfo.highestEducation,
+                    highestEducation = buildEducationSummary(professionalInfo),
                     yearsOfExperience = professionalInfo.yearsOfExperience,
-                    currentPosition = professionalInfo.currentPosition,
+                    currentPosition = professionalInfo.fieldOfStudy.ifBlank { professionalInfo.currentPosition },
                     keySkills = professionalInfo.keySkills.split(",").map { it.trim() }.filter { it.isNotBlank() },
                     signatureText = personalInfo.signatureText,
                     signatureImage = encodeSignatureIfPresent(personalInfo.signatureImagePath)
@@ -261,9 +342,9 @@ class LiveBackendRepository(
                     fullName = pkg.personalInfo.fullName,
                     phone = pkg.personalInfo.phone,
                     address = pkg.personalInfo.address,
-                    highestEducation = pkg.professionalInfo.highestEducation,
-                    yearsOfExperience = pkg.professionalInfo.yearsOfExperience,
-                    currentPosition = pkg.professionalInfo.currentPosition,
+                    highestEducation = buildEducationSummary(pkg.professionalInfo),
+                    yearsOfExperience = if (pkg.jobInfo.experienceType == ExperienceMatchType.NO) 0 else pkg.jobInfo.experienceYears,
+                    currentPosition = pkg.professionalInfo.fieldOfStudy.ifBlank { pkg.professionalInfo.currentPosition },
                     keySkills = pkg.professionalInfo.keySkills.split(",").map { it.trim() }.filter { it.isNotBlank() },
                     signatureText = pkg.personalInfo.signatureText,
                     signatureImage = sig

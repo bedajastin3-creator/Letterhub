@@ -63,12 +63,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.ai.LetterParser
 import com.example.model.AccentPalette
+import com.example.model.EditableLetterFields
 import com.example.model.FontScale
 import com.example.model.GeneratedLetterPackage
 import com.example.model.MarginSize
 import com.example.ui.components.AtsInsightsPanel
 import com.example.ui.components.LetterPreviewSheet
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.LetterStudioUiState
 import com.example.ui.viewmodel.LetterStudioViewModel
 import com.example.ui.viewmodel.StudioTab
@@ -150,7 +150,17 @@ fun StudioWorkspaceScreen(
                             isEditing = state.isEditing,
                             onToggleEdit = { viewModel.toggleEditMode() },
                             onRestoreOriginal = { confirmRestoreDraft = true },
-                            onCopy = { onCopyTextClick(LetterParser.stripMarkdownAndHtml(activeText)) },
+                            onCopy = {
+                                onCopyTextClick(
+                                    LetterParser.toPlainReadableText(
+                                        rawLetter = activeText,
+                                        personalInfo = state.personalInfo,
+                                        professionalInfo = state.professionalInfo,
+                                        regionalStandard = pkg.regionalStandard,
+                                        jobInfo = pkg.jobInfo
+                                    )
+                                )
+                            },
                             onSavePdf = { onSavePdfClick(activeText, activeIsApplication) },
                             onSharePdf = { onSharePdfClick(activeText, activeIsApplication) },
                             onPrint = { onPrintClick(activeText, "${pkg.jobInfo.companyName}_${pkg.jobInfo.jobTitle}") }
@@ -168,7 +178,7 @@ fun StudioWorkspaceScreen(
                         state = state,
                         pkg = pkg,
                         activeText = activeText,
-                        onEditTextChange = { viewModel.updateActiveEditedText(it) }
+                        onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -227,7 +237,17 @@ fun StudioWorkspaceScreen(
                             isEditing = state.isEditing,
                             onToggleEdit = { viewModel.toggleEditMode() },
                             onRestoreOriginal = { confirmRestoreDraft = true },
-                            onCopy = { onCopyTextClick(LetterParser.stripMarkdownAndHtml(activeText)) },
+                            onCopy = {
+                                onCopyTextClick(
+                                    LetterParser.toPlainReadableText(
+                                        rawLetter = activeText,
+                                        personalInfo = state.personalInfo,
+                                        professionalInfo = state.professionalInfo,
+                                        regionalStandard = pkg.regionalStandard,
+                                        jobInfo = pkg.jobInfo
+                                    )
+                                )
+                            },
                             onSavePdf = { onSavePdfClick(activeText, activeIsApplication) },
                             onSharePdf = { onSharePdfClick(activeText, activeIsApplication) },
                             onPrint = { onPrintClick(activeText, "${pkg.jobInfo.companyName}_${pkg.jobInfo.jobTitle}") }
@@ -248,7 +268,7 @@ fun StudioWorkspaceScreen(
                         state = state,
                         pkg = pkg,
                         activeText = activeText,
-                        onEditTextChange = { viewModel.updateActiveEditedText(it) }
+                        onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -590,34 +610,73 @@ private fun DocumentBodyArea(
     state: LetterStudioUiState,
     pkg: GeneratedLetterPackage,
     activeText: String,
-    onEditTextChange: (String) -> Unit
+    onUpdateEditableFields: ((EditableLetterFields) -> EditableLetterFields) -> Unit
 ) {
     if (state.isEditing) {
+        val fields = state.editableFields
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
         ) {
             Text(
-                text = "Live Editing Mode: Edit your letter text below, then tap \"Save & Preview\" to render the formatted A4 sheet and save to your archive.",
+                text = "Structured Edit Mode: Edit any section below freely. Your top-right address, left company alignment, underlined REF: heading, signature, and A4 PDF layout stay locked automatically.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             )
-            OutlinedTextField(
-                value = activeText,
-                onValueChange = onEditTextChange,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
-                minLines = 16,
-                shape = MaterialTheme.shapes.small,
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
-                    .testTag("editor_text_field")
-            )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                EditorLabeledBlock(
+                    label = "COMPANY / INSTITUTION ADDRESS (LEFT)",
+                    value = fields.employer,
+                    onValueChange = { v -> onUpdateEditableFields { it.copy(employer = v) } },
+                    minLines = 2,
+                    maxLines = 4,
+                    testTag = "editor_employer_field"
+                )
+
+                EditorLabeledBlock(
+                    label = "SALUTATION (ABOVE REF)",
+                    value = fields.salutation,
+                    onValueChange = { v -> onUpdateEditableFields { it.copy(salutation = v) } },
+                    singleLine = true,
+                    testTag = "editor_salutation_field"
+                )
+
+                EditorLabeledBlock(
+                    label = "SUBJECT TITLE (BOLD & UNDERLINED)",
+                    value = fields.subject,
+                    onValueChange = { v -> onUpdateEditableFields { it.copy(subject = v) } },
+                    singleLine = true,
+                    testTag = "editor_subject_field"
+                )
+
+                EditorLabeledBlock(
+                    label = "LETTER BODY PARAGRAPHS",
+                    value = fields.body,
+                    onValueChange = { v -> onUpdateEditableFields { it.copy(body = v) } },
+                    minLines = 10,
+                    maxLines = 24,
+                    testTag = "editor_text_field"
+                )
+
+                EditorLabeledBlock(
+                    label = "CLOSING",
+                    value = fields.closing,
+                    onValueChange = { v -> onUpdateEditableFields { it.copy(closing = v) } },
+                    singleLine = true,
+                    testTag = "editor_closing_field"
+                )
+            }
         }
     } else {
         LetterPreviewSheet(
@@ -626,7 +685,39 @@ private fun DocumentBodyArea(
             professionalInfo = state.professionalInfo,
             regionalStandard = pkg.regionalStandard,
             layoutConfig = state.layoutConfig,
+            jobInfo = pkg.jobInfo,
             modifier = Modifier.testTag("letter_preview_sheet")
+        )
+    }
+}
+
+@Composable
+private fun EditorLabeledBlock(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    singleLine: Boolean = false,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 6,
+    testTag: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF000000)),
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
         )
     }
 }
