@@ -433,16 +433,34 @@ class LetterStudioViewModel @JvmOverloads constructor(
         saveCurrentEditsToDatabase()
     }
 
-    fun updateMarginSize(marginSize: MarginSize) {
-        _uiState.update { it.copy(layoutConfig = it.layoutConfig.copy(marginSize = marginSize)) }
-    }
-
-    fun updateFontScale(fontScale: FontScale) {
-        _uiState.update { it.copy(layoutConfig = it.layoutConfig.copy(fontScale = fontScale)) }
-    }
-
-    fun updateAccentPalette(palette: AccentPalette) {
-        _uiState.update { it.copy(layoutConfig = it.layoutConfig.copy(accentPalette = palette)) }
+    fun condenseCurrentLetterToOnePage() {
+        val state = _uiState.value
+        val pkg = state.currentPackage ?: return
+        when (state.activeTab) {
+            StudioTab.APPLICATION -> {
+                val condensed = LetterParser.condenseLetterForOnePage(state.editedApplicationText, maxWords = 200)
+                _uiState.update {
+                    it.copy(
+                        editedApplicationText = condensed,
+                        editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
+                        snackbarMessage = "Letter condensed concisely for 1 A4 page (Arial 12 pt)"
+                    )
+                }
+                saveCurrentEditsToDatabase()
+            }
+            StudioTab.COVER -> {
+                val condensed = LetterParser.condenseLetterForOnePage(state.editedCoverText, maxWords = 195)
+                _uiState.update {
+                    it.copy(
+                        editedCoverText = condensed,
+                        editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
+                        snackbarMessage = "Cover letter condensed concisely for 1 A4 page (Arial 12 pt)"
+                    )
+                }
+                saveCurrentEditsToDatabase()
+            }
+            StudioTab.ATS_INSIGHTS -> Unit
+        }
     }
 
     fun setArchiveSheetVisible(visible: Boolean) {

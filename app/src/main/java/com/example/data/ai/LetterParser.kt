@@ -571,4 +571,93 @@ object LetterParser {
             }
         }.trim()
     }
+
+    fun countWords(text: String): Int {
+        if (text.isBlank()) return 0
+        return text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
+    fun condenseBodyForOnePage(body: String, maxWords: Int = 205): String {
+        if (body.isBlank()) return body
+
+        val phraseReplacements = listOf(
+            Regex("\\bI am writing to express my (?:strong |keen |sincere )?interest in applying for\\b", RegexOption.IGNORE_CASE) to "I am applying for",
+            Regex("\\bI am writing this letter to apply for\\b", RegexOption.IGNORE_CASE) to "I am applying for",
+            Regex("\\bI would like to express my (?:strong |keen )?interest in\\b", RegexOption.IGNORE_CASE) to "I am applying for",
+            Regex("\\bPlease find attached herewith\\b", RegexOption.IGNORE_CASE) to "Attached are",
+            Regex("\\bPlease find attached my curriculum vitae and copies of my academic certificates[^.]*\\.", RegexOption.IGNORE_CASE) to "My CV and academic certificates are attached for your review.",
+            Regex("\\bThank you (?:very much )?in advance for your (?:valuable )?time and (?:kind )?consideration\\.", RegexOption.IGNORE_CASE) to "Thank you for your consideration.",
+            Regex("\\bI look forward to hearing from you at your earliest convenience\\.", RegexOption.IGNORE_CASE) to "I look forward to your response.",
+            Regex("\\bShould you require any further information,? please do not hesitate to contact me\\.", RegexOption.IGNORE_CASE) to "",
+            Regex("\\bPlease do not hesitate to contact me if you need any further information\\.", RegexOption.IGNORE_CASE) to "",
+            Regex("\\b(?:Additionally|Furthermore|Moreover), I would like to (?:mention|note|state) that\\s+", RegexOption.IGNORE_CASE) to "",
+            Regex("\\bAs a dedicated and highly motivated (?:individual|professional),\\s*", RegexOption.IGNORE_CASE) to "",
+            Regex("\\bI am a hardworking and self-motivated (?:individual|candidate) who\\s+", RegexOption.IGNORE_CASE) to "I "
+        )
+
+        var improved = stripMarkdownAndHtml(body)
+        phraseReplacements.forEach { (pattern, replacement) ->
+            improved = pattern.replace(improved, replacement)
+        }
+        improved = improved.replace(Regex(" {2,}"), " ")
+
+        val paragraphs = improved.split(Regex("\n\\s*\n"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+
+        if (countWords(paragraphs.joinToString("\n\n")) <= maxWords) {
+            return paragraphs.joinToString("\n\n")
+        }
+
+        // Collapse excessive short paragraphs into max 3 cohesive paragraphs
+        while (paragraphs.size > 3) {
+            val shortestIdx = (1 until paragraphs.lastIndex).minByOrNull { paragraphs[it].length } ?: 1
+            paragraphs[shortestIdx] = "${paragraphs[shortestIdx]} ${paragraphs[shortestIdx + 1]}".trim()
+            paragraphs.removeAt(shortestIdx + 1)
+        }
+
+        // Trim redundant/low-signal sentences from middle/later paragraphs until <= maxWords
+        val essentialHintRegex = Regex("\\b(degree|bachelor|master|diploma|certificate|university|college|skills?|years?|experience|worked)\\b", RegexOption.IGNORE_CASE)
+        var currentText = paragraphs.joinToString("\n\n")
+        var guard = 0
+        while (countWords(currentText) > maxWords && guard < 12) {
+            guard++
+            val paragraphSentences = paragraphs.map { p ->
+                p.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }.toMutableList()
+            }
+            var removed = false
+            // Prefer trimming from paragraph with the most sentences (>2) and least essential keywords
+            val candidateParaIdx = paragraphSentences.indices
+                .filter { paragraphSentences[it].size > 1 }
+                .maxByOrNull { paragraphSentences[it].size }
+            if (candidateParaIdx != null) {
+                val sents = paragraphSentences[candidateParaIdx]
+                val trimIdx = (sents.lastIndex downTo 1).firstOrNull { !essentialHintRegex.containsMatchIn(sents[it]) }
+                    ?: (sents.lastIndex downTo 1).firstOrNull()
+                if (trimIdx != null) {
+                    sents.removeAt(trimIdx)
+                    paragraphs[candidateParaIdx] = sents.joinToString(" ").trim()
+                    removed = true
+                }
+            }
+            if (!removed) break
+            currentText = paragraphs.filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+
+        return currentText.trim()
+    }
+
+    fun condenseLetterForOnePage(rawLetter: String, maxWords: Int = 205): String {
+        val parsed = parse(rawLetter)
+        val condensedBody = condenseBodyForOnePage(
+            body = if (parsed.isParsed) parsed.body else rawLetter,
+            maxWords = maxWords
+        )
+        return if (parsed.isParsed) {
+            buildMarkedLetter(parsed.copy(body = condensedBody))
+        } else {
+            condensedBody
+        }
+    }
 }

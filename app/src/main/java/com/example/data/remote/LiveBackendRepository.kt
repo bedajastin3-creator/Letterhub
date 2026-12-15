@@ -112,31 +112,33 @@ class LiveBackendRepository(
             )
         }
 
-        val request = GenerateLetterRequest(
-            personalInfo = RemotePersonalInfoDto(
-                fullName = personalInfo.fullName,
-                phone = personalInfo.phone,
-                email = personalInfo.email,
-                address = personalInfo.address,
-                signatureText = personalInfo.signatureText,
-                signatureImage = signatureDataUri
-            ),
-            professionalInfo = RemoteProfessionalInfoDto(
-                highestEducation = educationSummary,
-                yearsOfExperience = effectiveYears,
-                keySkills = professionalInfo.keySkills,
-                currentPosition = effectiveRole
-            ),
-            jobInfo = RemoteJobDto(
-                jobTitle = jobInfo.jobTitle,
-                companyName = jobInfo.companyName,
-                companyAddress = jobInfo.companyAddress,
-                jobDescription = jobInfo.jobDescription + experienceContextNote,
-                jobUrl = jobInfo.jobUrl
-            ),
-            targetCountry = targetCountry.displayName,
-            targetLanguage = langParam
-        )
+            val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 180-205 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 12pt with 2.54 cm margins and 1.15 line spacing.]"
+
+            val request = GenerateLetterRequest(
+                personalInfo = RemotePersonalInfoDto(
+                    fullName = personalInfo.fullName,
+                    phone = personalInfo.phone,
+                    email = personalInfo.email,
+                    address = personalInfo.address,
+                    signatureText = personalInfo.signatureText,
+                    signatureImage = signatureDataUri
+                ),
+                professionalInfo = RemoteProfessionalInfoDto(
+                    highestEducation = educationSummary,
+                    yearsOfExperience = effectiveYears,
+                    keySkills = professionalInfo.keySkills,
+                    currentPosition = effectiveRole
+                ),
+                jobInfo = RemoteJobDto(
+                    jobTitle = jobInfo.jobTitle,
+                    companyName = jobInfo.companyName,
+                    companyAddress = jobInfo.companyAddress,
+                    jobDescription = jobInfo.jobDescription + experienceContextNote + onePageConstraint,
+                    jobUrl = jobInfo.jobUrl
+                ),
+                targetCountry = targetCountry.displayName,
+                targetLanguage = langParam
+            )
 
         onStageUpdate("Generating tailored ${targetCountry.displayName} letters & ATS analysis...")
         val response = api.generateLetters(request)
@@ -157,11 +159,12 @@ class LiveBackendRepository(
             standard = standard,
             jobInfo = jobInfo
         )
-        val normalizedCoverLetter = if (jobInfo.experienceType == ExperienceMatchType.NO) {
+        val cleanedCover = if (jobInfo.experienceType == ExperienceMatchType.NO) {
             sanitizeBodySection(body.coverLetter)
         } else {
             body.coverLetter
         }
+        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(cleanedCover, maxWords = 200)
 
         val pkg = GeneratedLetterPackage(
             id = body.id?.takeIf { it.isNotBlank() } ?: "letter_${UUID.randomUUID().toString().take(8)}",
@@ -231,7 +234,7 @@ class LiveBackendRepository(
             result = sanitizeBodySection(result)
         }
 
-        return result
+        return LetterParser.condenseLetterForOnePage(result, maxWords = 205)
     }
 
     private fun sanitizeBodySection(rawLetter: String): String {

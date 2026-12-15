@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.GeneratedLetterPackage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,6 +84,7 @@ fun SavedLettersSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(bottom = 24.dp)
         ) {
             Row(
@@ -114,7 +117,13 @@ fun SavedLettersSheet(
                 value = searchQuery,
                 onValueChange = onSearchChange,
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                placeholder = { Text("Search by company, role, or country...") },
+                placeholder = {
+                    Text(
+                        text = "Search by company, role, or country...",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
+                    )
+                },
+                colors = studioTextFieldColors(),
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier

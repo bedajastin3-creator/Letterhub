@@ -203,4 +203,32 @@ class LetterStudioUnitTest {
         assertTrue(readable.contains("NMB Bank Plc"))
         assertTrue(readable.contains("Added second detailed paragraph"))
     }
+
+    @Test
+    fun `condenseLetterForOnePage trims filler and keeps qualifications and sections intact`() {
+        val verboseBody = """
+            I am writing to express my strong interest in applying for the Accountant position at CRDB Bank. I hold a Bachelor Degree in Accounting from University of Dodoma with strong skills in financial reporting.
+
+            As a dedicated and highly motivated individual, I bring practical analytical strengths to every assignment. Should you require any further information, please do not hesitate to contact me. Additionally, I would like to mention that I am committed to accuracy and teamwork in daily financial operations.
+
+            Please find attached my curriculum vitae and copies of my academic certificates for your review and kind consideration. Thank you very much in advance for your valuable time and kind consideration. I look forward to hearing from you at your earliest convenience.
+        """.trimIndent()
+
+        val raw = """
+            <!-- SECTION_SUBJECT -->
+            REF: APPLICATION FOR THE POSITION OF ACCOUNTANT
+            <!-- SECTION_BODY -->
+            $verboseBody
+            <!-- SECTION_CLOSING -->
+            Yours sincerely,
+        """.trimIndent()
+
+        val condensed = LetterParser.condenseLetterForOnePage(raw, maxWords = 85)
+        val parsed = LetterParser.parse(condensed)
+        assertTrue(parsed.isParsed)
+        assertTrue(LetterParser.countWords(parsed.body) <= 85)
+        assertTrue(parsed.body.contains("University of Dodoma"))
+        assertTrue(parsed.body.contains("Accounting"))
+        assertEquals("REF: APPLICATION FOR THE POSITION OF ACCOUNTANT", parsed.subject)
+    }
 }

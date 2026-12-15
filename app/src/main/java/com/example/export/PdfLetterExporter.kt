@@ -143,14 +143,212 @@ object PdfLetterExporter {
         return "${safeName}_$suffix.pdf"
     }
 
+    private const val WORD_BODY_SIZE = 12f
+    private const val WORD_TOP_NAME_SIZE = 15f
+    private const val WORD_LINE_SPACING = 1.15f
+    private const val WORD_MARGIN_254_CM = 72f // 2.54 cm = 1 inch = 72 pt
+
     private data class PdfLayoutPlan(
-        val bodySize: Float,
+        val marginH: Float,
         val marginTop: Float,
         val marginBottom: Float,
-        val lineSpacingMult: Float,
         val paragraphGap: Float,
         val sectionGap: Float
     )
+
+    fun measurePageCount(
+        context: Context,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        letterText: String,
+        standard: RegionalStandard,
+        layoutConfig: DocumentLayoutConfig,
+        jobInfo: JobInfo = JobInfo()
+    ): Int {
+        val arimoTypeface = ResourcesCompat.getFont(context, R.font.arimo) ?: Typeface.SANS_SERIF
+        val parsed = LetterParser.parse(letterText)
+        val totalHeight = measureDocumentHeight(
+            context = context,
+            typeface = arimoTypeface,
+            parsed = parsed,
+            rawLetterText = letterText,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo,
+            plan = PdfLayoutPlan(
+                marginH = WORD_MARGIN_254_CM,
+                marginTop = WORD_MARGIN_254_CM,
+                marginBottom = WORD_MARGIN_254_CM,
+                paragraphGap = 8f,
+                sectionGap = 8f
+            )
+        )
+        val singlePageUsable = A4_HEIGHT - (WORD_MARGIN_254_CM * 2f)
+        if (totalHeight <= singlePageUsable) return 1
+
+        // Check slightly adjusted margins/spacing (still strictly Arial 12pt, 1.15 spacing)
+        val compactHeight = measureDocumentHeight(
+            context = context,
+            typeface = arimoTypeface,
+            parsed = parsed,
+            rawLetterText = letterText,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo,
+            plan = PdfLayoutPlan(
+                marginH = 60f,
+                marginTop = 54f,
+                marginBottom = 50f,
+                paragraphGap = 6f,
+                sectionGap = 6f
+            )
+        )
+        return if (compactHeight <= (A4_HEIGHT - 104f)) 1 else 2
+    }
+
+    private fun measureDocumentHeight(
+        context: Context,
+        typeface: Typeface,
+        parsed: com.example.model.ParsedLetter,
+        rawLetterText: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        standard: RegionalStandard,
+        layoutConfig: DocumentLayoutConfig,
+        jobInfo: JobInfo,
+        plan: PdfLayoutPlan
+    ): Float {
+        val contentWidth = (A4_WIDTH - plan.marginH * 2).toInt()
+        val cleanDate = LetterParser.fallbackFormattedDate(parsed.date)
+        val employerLines = LetterParser.formatEmployerLines(
+            employer = parsed.employer,
+            fallbackCompanyName = jobInfo.companyName,
+            fallbackCompanyAddress = jobInfo.companyAddress
+        )
+        val rawSubject = LetterParser.stripMarkdownAndHtml(parsed.subject)
+        val cleanSubject = if (rawSubject.isNotBlank()) {
+            LetterParser.formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+        } else {
+            ""
+        }
+        val cleanBody = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetterText)
+        val cleanClosing = LetterParser.stripMarkdownAndHtml(parsed.closing)
+        val cleanSalutation = LetterParser.resolveSalutation(
+            rawSalutation = parsed.salutation,
+            regionalStandard = standard,
+            companyName = jobInfo.companyName,
+            jobTitle = jobInfo.jobTitle,
+            subject = cleanSubject,
+            closing = cleanClosing,
+            body = cleanBody
+        )
+        val candidateAddressLines = LetterParser.formatCandidateAddressLines(personalInfo.address)
+        val bodyParagraphs = cleanBody.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }
+
+        val topNamePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            textSize = WORD_TOP_NAME_SIZE
+        }
+        val boldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            textSize = WORD_BODY_SIZE
+        }
+        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            textSize = WORD_BODY_SIZE
+        }
+
+        fun wrappedHeight(text: String, paint: TextPaint, width: Int, extraBottom: Float): Float {
+            if (text.isBlank()) return 0f
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0f, WORD_LINE_SPACING)
+                .setIncludePad(false)
+                .build()
+            var h = 0f
+            for (line in 0 until layout.lineCount) {
+                h += (layout.getLineBottom(line) - layout.getLineTop(line)).toFloat()
+            }
+            return h + extraBottom
+        }
+
+        var total = 0f
+        total += wrappedHeight(personalInfo.fullName, topNamePaint, contentWidth, 2f)
+        candidateAddressLines.forEach { line ->
+            total += wrappedHeight(line, bodyPaint, contentWidth, 1f)
+        }
+        if (cleanDate.isNotBlank()) {
+            total += 6f + wrappedHeight(cleanDate, bodyPaint, contentWidth, plan.sectionGap)
+        } else {
+            total += 6f
+        }
+
+        if (employerLines.isNotEmpty()) {
+            employerLines.forEachIndexed { index, empLine ->
+                val isLast = index == employerLines.lastIndex
+                total += wrappedHeight(
+                    text = empLine,
+                    paint = if (index == 0) boldPaint else bodyPaint,
+                    width = (contentWidth * 0.65f).toInt(),
+                    extraBottom = if (isLast) plan.sectionGap else 1f
+                )
+            }
+        }
+
+        if (cleanSalutation.isNotBlank()) {
+            total += wrappedHeight(cleanSalutation, bodyPaint, contentWidth, plan.sectionGap)
+        }
+
+        if (cleanSubject.isNotBlank()) {
+            total += wrappedHeight(cleanSubject.uppercase(), boldPaint, contentWidth, plan.sectionGap)
+        }
+
+        bodyParagraphs.forEach { para ->
+            val isRef = LetterParser.isSubjectLine(para) && !para.contains('\n')
+            total += wrappedHeight(
+                text = para,
+                paint = if (isRef) boldPaint else bodyPaint,
+                width = contentWidth,
+                extraBottom = plan.paragraphGap
+            )
+        }
+
+        if (cleanClosing.isNotBlank()) {
+            total += 2f + wrappedHeight(cleanClosing, bodyPaint, contentWidth, 4f)
+        }
+
+        val hasUploadedSig = layoutConfig.signatureMode == SignatureMode.UPLOADED && personalInfo.signatureImagePath.isNotBlank()
+        val sigBmp = if (hasUploadedSig) runCatching { BitmapFactory.decodeFile(personalInfo.signatureImagePath) }.getOrNull() else null
+        total += when {
+            sigBmp != null -> {
+                val maxH = 34f
+                val ratio = sigBmp.width.toFloat() / sigBmp.height.coerceAtLeast(1)
+                val drawW = (maxH * ratio).coerceAtMost(120f)
+                (drawW / ratio) + 6f
+            }
+            personalInfo.signatureText.isNotBlank() -> 28f
+            else -> 26f
+        }
+
+        total += wrappedHeight(personalInfo.fullName, boldPaint, contentWidth, 1f)
+        if (personalInfo.phone.isNotBlank()) {
+            total += wrappedHeight("Phone: ${personalInfo.phone}", bodyPaint, contentWidth, 1f)
+        }
+        if (personalInfo.email.isNotBlank()) {
+            total += wrappedHeight("Email: ${personalInfo.email}", bodyPaint, contentWidth, 1f)
+        }
+        if (personalInfo.phone.isBlank() && personalInfo.email.isBlank() &&
+            standard != RegionalStandard.EAST_AFRICAN_FORMAL &&
+            professionalInfo.currentPosition.isNotBlank()
+        ) {
+            total += wrappedHeight(professionalInfo.currentPosition, bodyPaint, contentWidth, 1f)
+        }
+        return total
+    }
 
     private fun buildPdfBytes(
         context: Context,
@@ -164,34 +362,12 @@ object PdfLetterExporter {
         val document = PdfDocument()
         val parsed = LetterParser.parse(letterText)
 
-        val interTypeface = ResourcesCompat.getFont(context, R.font.inter) ?: Typeface.SANS_SERIF
-        val jakartaTypeface = ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) ?: Typeface.DEFAULT_BOLD
+        // Use Arial-metric-identical Arimo typeface throughout the entire letter
+        val arimoTypeface = ResourcesCompat.getFont(context, R.font.arimo) ?: Typeface.SANS_SERIF
         val caveatTypeface = ResourcesCompat.getFont(context, R.font.caveat) ?: Typeface.SERIF
 
-        val marginH = when (layoutConfig.marginSize) {
-            MarginSize.COMPACT -> 38f
-            MarginSize.STANDARD -> 48f
-            MarginSize.WIDE -> 58f
-        }
-        val preferredMarginTop = when (layoutConfig.marginSize) {
-            MarginSize.COMPACT -> 34f
-            MarginSize.STANDARD -> 44f
-            MarginSize.WIDE -> 52f
-        }
-        val preferredMarginBottom = 36f
-        val contentWidth = (A4_WIDTH - marginH * 2).toInt()
-
-        val baseBodySize = when (layoutConfig.fontScale) {
-            FontScale.SMALL -> 10.8f
-            FontScale.MEDIUM -> 11.8f
-            FontScale.LARGE -> 12.6f
-        }
-
-        val inkColor = Color.BLACK
-        val bodyColor = Color.parseColor("#0A0A0A")
-        val metaColor = Color.parseColor("#111111")
-        val borderColor = Color.parseColor("#CBD5E1")
-        val accentColorInt = (layoutConfig.accentPalette.hex or 0xFF000000L).toInt()
+        val inkBlack = Color.BLACK
+        val borderColor = Color.parseColor("#94A3B8")
 
         val cleanDate = LetterParser.fallbackFormattedDate(parsed.date)
         val employerLines = LetterParser.formatEmployerLines(
@@ -226,171 +402,54 @@ object PdfLetterExporter {
             null
         }
 
-        fun measureWrappedHeight(text: String, paint: TextPaint, width: Int, lineSpacingMult: Float, extraBottom: Float): Float {
-            if (text.isBlank()) return 0f
-            val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, lineSpacingMult)
-                .setIncludePad(false)
-                .build()
-            var h = 0f
-            for (line in 0 until layout.lineCount) {
-                h += (layout.getLineBottom(line) - layout.getLineTop(line)).toFloat()
-            }
-            return h + extraBottom
-        }
-
-        fun measureDocumentHeight(plan: PdfLayoutPlan): Float {
-            val subSize = (plan.bodySize - 0.6f).coerceAtLeast(8.8f)
-            val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = Typeface.create(jakartaTypeface, Typeface.BOLD)
-                textSize = plan.bodySize
-            }
-            val boldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = Typeface.create(interTypeface, Typeface.BOLD)
-                textSize = plan.bodySize
-            }
-            val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = interTypeface
-                textSize = plan.bodySize
-            }
-            val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = interTypeface
-                textSize = subSize
-            }
-
-            var total = 0f
-            total += measureWrappedHeight(personalInfo.fullName, namePaint, contentWidth, plan.lineSpacingMult, 2f)
-            candidateAddressLines.forEach { line ->
-                total += measureWrappedHeight(line, metaPaint, contentWidth, plan.lineSpacingMult, 2f)
-            }
-            if (cleanDate.isNotBlank()) {
-                total += 4f + measureWrappedHeight(cleanDate, metaPaint, contentWidth, plan.lineSpacingMult, plan.sectionGap)
-            } else {
-                total += 4f
-            }
-
-            if (employerLines.isNotEmpty()) {
-                employerLines.forEachIndexed { index, empLine ->
-                    val isLast = index == employerLines.lastIndex
-                    total += measureWrappedHeight(
-                        text = empLine,
-                        paint = if (index == 0) boldPaint else bodyPaint,
-                        width = (contentWidth * 0.65f).toInt(),
-                        lineSpacingMult = plan.lineSpacingMult,
-                        extraBottom = if (isLast) plan.sectionGap else 2f
-                    )
-                }
-            }
-
-            if (cleanSalutation.isNotBlank()) {
-                total += measureWrappedHeight(cleanSalutation, boldPaint, contentWidth, plan.lineSpacingMult, plan.sectionGap)
-            }
-
-            if (cleanSubject.isNotBlank()) {
-                total += measureWrappedHeight(cleanSubject.uppercase(), boldPaint, contentWidth, plan.lineSpacingMult, plan.sectionGap)
-            }
-
-            bodyParagraphs.forEach { para ->
-                val isRef = LetterParser.isSubjectLine(para) && !para.contains('\n')
-                total += measureWrappedHeight(
-                    text = para,
-                    paint = if (isRef) boldPaint else bodyPaint,
-                    width = contentWidth,
-                    lineSpacingMult = plan.lineSpacingMult,
-                    extraBottom = plan.paragraphGap
-                )
-            }
-
-            if (cleanClosing.isNotBlank()) {
-                total += 4f + measureWrappedHeight(cleanClosing, boldPaint, contentWidth, plan.lineSpacingMult, 6f)
-            }
-
-            total += when {
-                signatureBitmap != null -> {
-                    val maxH = 34f
-                    val ratio = signatureBitmap.width.toFloat() / signatureBitmap.height.coerceAtLeast(1)
-                    val drawW = (maxH * ratio).coerceAtMost(120f)
-                    (drawW / ratio) + 6f
-                }
-                personalInfo.signatureText.isNotBlank() -> 28f
-                else -> 24f
-            }
-
-            total += measureWrappedHeight(personalInfo.fullName, boldPaint, contentWidth, plan.lineSpacingMult, 2f)
-            if (personalInfo.phone.isNotBlank()) {
-                total += measureWrappedHeight("Phone: ${personalInfo.phone}", metaPaint, contentWidth, plan.lineSpacingMult, 1f)
-            }
-            if (personalInfo.email.isNotBlank()) {
-                total += measureWrappedHeight("Email: ${personalInfo.email}", metaPaint, contentWidth, plan.lineSpacingMult, 1f)
-            }
-            if (personalInfo.phone.isBlank() && personalInfo.email.isBlank() &&
-                standard != RegionalStandard.EAST_AFRICAN_FORMAL &&
-                professionalInfo.currentPosition.isNotBlank()
-            ) {
-                total += measureWrappedHeight(professionalInfo.currentPosition, metaPaint, contentWidth, plan.lineSpacingMult, 1f)
-            }
-
-            return total
-        }
-
-        // Automatically choose layout spacing/size so standard letters stay strictly on ONE A4 page
-        val candidatePlans = buildList {
-            add(PdfLayoutPlan(baseBodySize, preferredMarginTop, preferredMarginBottom, 1.35f, 9f, 9f))
-            add(PdfLayoutPlan(baseBodySize, 30f, 28f, 1.26f, 7f, 7f))
-            add(PdfLayoutPlan(baseBodySize, 26f, 24f, 1.18f, 5f, 6f))
-            var stepSize = baseBodySize - 0.5f
-            while (stepSize >= 9.6f) {
-                add(PdfLayoutPlan(stepSize, 26f, 24f, 1.18f, 5f, 5.5f))
-                stepSize -= 0.5f
-            }
-        }
-        val chosenPlan = candidatePlans.firstOrNull { plan ->
-            measureDocumentHeight(plan) <= (A4_HEIGHT - plan.marginTop - plan.marginBottom)
-        } ?: PdfLayoutPlan(
-            bodySize = (baseBodySize - 0.8f).coerceAtLeast(10.5f),
-            marginTop = preferredMarginTop,
-            marginBottom = preferredMarginBottom,
-            lineSpacingMult = 1.28f,
-            paragraphGap = 8f,
-            sectionGap = 8f
+        // Strict Word A4 Layout Plans: ALWAYS 12pt body, 15pt bold top name, 1.15 line spacing, ~2.54cm margins.
+        // Only adjust spacing (8pt -> 6pt) and balanced margins slightly if needed for 1-page fit — NEVER shrink below 12pt.
+        val candidatePlans = listOf(
+            PdfLayoutPlan(WORD_MARGIN_254_CM, WORD_MARGIN_254_CM, WORD_MARGIN_254_CM, 8f, 8f),
+            PdfLayoutPlan(WORD_MARGIN_254_CM, WORD_MARGIN_254_CM, WORD_MARGIN_254_CM, 6f, 6f),
+            PdfLayoutPlan(64f, 60f, 56f, 6f, 6f),
+            PdfLayoutPlan(60f, 54f, 50f, 6f, 6f)
         )
+        val chosenPlan = candidatePlans.firstOrNull { plan ->
+            measureDocumentHeight(
+                context = context,
+                typeface = arimoTypeface,
+                parsed = parsed,
+                rawLetterText = letterText,
+                personalInfo = personalInfo,
+                professionalInfo = professionalInfo,
+                standard = standard,
+                layoutConfig = layoutConfig,
+                jobInfo = jobInfo,
+                plan = plan
+            ) <= (A4_HEIGHT - plan.marginTop - plan.marginBottom)
+        } ?: candidatePlans.first()
 
-        val bodySize = chosenPlan.bodySize
-        val headerNameSize = bodySize
-        val subSize = (bodySize - 0.6f).coerceAtLeast(8.8f)
+        val marginH = chosenPlan.marginH
+        val contentWidth = (A4_WIDTH - marginH * 2).toInt()
 
-        val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(jakartaTypeface, Typeface.BOLD)
-            textSize = headerNameSize
-            color = inkColor
+        val topNamePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(arimoTypeface, Typeface.BOLD)
+            textSize = WORD_TOP_NAME_SIZE
+            color = inkBlack
         }
         val boldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(interTypeface, Typeface.BOLD)
-            textSize = bodySize
-            color = inkColor
+            typeface = Typeface.create(arimoTypeface, Typeface.BOLD)
+            textSize = WORD_BODY_SIZE
+            color = inkBlack
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = interTypeface
-            textSize = bodySize
-            color = bodyColor
-        }
-        val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = interTypeface
-            textSize = subSize
-            color = metaColor
+            typeface = arimoTypeface
+            textSize = WORD_BODY_SIZE
+            color = inkBlack
         }
         val signatureScriptPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = caveatTypeface
-            textSize = 23f
-            color = Color.parseColor("#1E3A8A")
-        }
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColorInt
-            style = Paint.Style.FILL
+            textSize = 22f
+            color = inkBlack
         }
         val underlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = inkColor
+            color = inkBlack
             strokeWidth = 0.95f
             style = Paint.Style.STROKE
         }
@@ -402,7 +461,6 @@ object PdfLetterExporter {
         var pageNumber = 1
         var page = document.startPage(PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pageNumber).create())
         var canvas = page.canvas
-        canvas.drawRect(0f, 0f, A4_WIDTH.toFloat(), 4f, accentPaint)
         var y = chosenPlan.marginTop
 
         fun ensureSpace(neededHeight: Float) {
@@ -411,7 +469,6 @@ object PdfLetterExporter {
                 pageNumber++
                 page = document.startPage(PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pageNumber).create())
                 canvas = page.canvas
-                canvas.drawRect(0f, 0f, A4_WIDTH.toFloat(), 4f, accentPaint)
                 y = chosenPlan.marginTop
             }
         }
@@ -422,14 +479,13 @@ object PdfLetterExporter {
             width: Int = contentWidth,
             x: Float = marginH,
             alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
-            lineSpacingMult: Float = chosenPlan.lineSpacingMult,
             extraBottomSpace: Float = 6f,
             underline: Boolean = false
         ) {
             if (text.isBlank()) return
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
                 .setAlignment(alignment)
-                .setLineSpacing(0f, lineSpacingMult)
+                .setLineSpacing(0f, WORD_LINE_SPACING)
                 .setIncludePad(false)
                 .build()
             for (line in 0 until layout.lineCount) {
@@ -455,19 +511,19 @@ object PdfLetterExporter {
             y += extraBottomSpace
         }
 
-        // Top right: Candidate name, postal address (no location), and date
-        drawWrapped(personalInfo.fullName, namePaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 2f)
+        // 1. Applicant's name (15pt bold) and address (12pt), 2. Date (12pt)
+        drawWrapped(personalInfo.fullName, topNamePaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 2f)
         candidateAddressLines.forEach { addrLine ->
-            drawWrapped(addrLine, metaPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 2f)
+            drawWrapped(addrLine, bodyPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 1f)
         }
         if (cleanDate.isNotBlank()) {
-            y += 4f
-            drawWrapped(cleanDate, metaPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = chosenPlan.sectionGap)
+            y += 6f
+            drawWrapped(cleanDate, bodyPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = chosenPlan.sectionGap)
         } else {
-            y += 4f
+            y += 6f
         }
 
-        // Left: Company / institution address only
+        // 3. Recipient's organisation and address (12pt)
         if (employerLines.isNotEmpty()) {
             employerLines.forEachIndexed { index, empLine ->
                 val isLast = index == employerLines.lastIndex
@@ -475,17 +531,17 @@ object PdfLetterExporter {
                     text = empLine,
                     paint = if (index == 0) boldPaint else bodyPaint,
                     width = (contentWidth * 0.65f).toInt(),
-                    extraBottomSpace = if (isLast) chosenPlan.sectionGap else 2f
+                    extraBottomSpace = if (isLast) chosenPlan.sectionGap else 1f
                 )
             }
         }
 
-        // Salutation above REF:/YAH: subject line
+        // 4. Salutation (12pt)
         if (cleanSalutation.isNotBlank()) {
-            drawWrapped(cleanSalutation, boldPaint, extraBottomSpace = chosenPlan.sectionGap)
+            drawWrapped(cleanSalutation, bodyPaint, extraBottomSpace = chosenPlan.sectionGap)
         }
 
-        // Underlined Ref:/YAH: subject line
+        // 5. Subject heading in bold underlined (12pt bold)
         if (cleanSubject.isNotBlank()) {
             drawWrapped(
                 text = cleanSubject.uppercase(),
@@ -495,6 +551,7 @@ object PdfLetterExporter {
             )
         }
 
+        // 6. Main letter paragraphs (12pt, 1.15 line spacing, 6-8pt paragraph spacing)
         bodyParagraphs.forEach { trimmed ->
             val isRefHeading = LetterParser.isSubjectLine(trimmed) && !trimmed.contains('\n')
             drawWrapped(
@@ -505,12 +562,13 @@ object PdfLetterExporter {
             )
         }
 
+        // 7. Complimentary closing (12pt)
         if (cleanClosing.isNotBlank()) {
-            y += 4f
-            drawWrapped(cleanClosing, boldPaint, extraBottomSpace = 6f)
+            y += 2f
+            drawWrapped(cleanClosing, bodyPaint, extraBottomSpace = 4f)
         }
 
-        // Signature block
+        // 8. Signature space & 9. Applicant's full name and contact details (12pt)
         ensureSpace(64f)
         if (signatureBitmap != null) {
             val maxH = 34f
@@ -527,19 +585,19 @@ object PdfLetterExporter {
             canvas.restore()
             y += 28f
         } else {
-            y += 14f
-            canvas.drawLine(marginH, y, marginH + 120f, y, dividerPaint)
+            y += 16f
+            canvas.drawLine(marginH, y, marginH + 130f, y, dividerPaint)
             y += 10f
         }
 
-        drawWrapped(personalInfo.fullName, boldPaint, extraBottomSpace = 2f)
-        if (personalInfo.phone.isNotBlank()) drawWrapped("Phone: ${personalInfo.phone}", metaPaint, extraBottomSpace = 1f)
-        if (personalInfo.email.isNotBlank()) drawWrapped("Email: ${personalInfo.email}", metaPaint, extraBottomSpace = 1f)
+        drawWrapped(personalInfo.fullName, boldPaint, extraBottomSpace = 1f)
+        if (personalInfo.phone.isNotBlank()) drawWrapped("Phone: ${personalInfo.phone}", bodyPaint, extraBottomSpace = 1f)
+        if (personalInfo.email.isNotBlank()) drawWrapped("Email: ${personalInfo.email}", bodyPaint, extraBottomSpace = 1f)
         if (personalInfo.phone.isBlank() && personalInfo.email.isBlank() &&
             standard != RegionalStandard.EAST_AFRICAN_FORMAL &&
             professionalInfo.currentPosition.isNotBlank()
         ) {
-            drawWrapped(professionalInfo.currentPosition, metaPaint, extraBottomSpace = 1f)
+            drawWrapped(professionalInfo.currentPosition, bodyPaint, extraBottomSpace = 1f)
         }
 
         document.finishPage(page)

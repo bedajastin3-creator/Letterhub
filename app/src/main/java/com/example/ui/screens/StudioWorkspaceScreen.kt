@@ -1,11 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,12 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -32,14 +32,10 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,18 +53,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ai.LetterParser
-import com.example.model.AccentPalette
+import com.example.export.PdfLetterExporter
 import com.example.model.EditableLetterFields
-import com.example.model.FontScale
 import com.example.model.GeneratedLetterPackage
-import com.example.model.MarginSize
 import com.example.ui.components.AtsInsightsPanel
 import com.example.ui.components.LetterPreviewSheet
+import com.example.ui.components.rememberKeyboardVisibilityTrigger
+import com.example.ui.components.studioTextFieldColors
+import com.example.ui.theme.EmeraldGreen
 import com.example.ui.viewmodel.LetterStudioUiState
 import com.example.ui.viewmodel.LetterStudioViewModel
 import com.example.ui.viewmodel.StudioTab
@@ -167,11 +169,11 @@ fun StudioWorkspaceScreen(
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    DocumentSettingsStrip(
+                    DocumentStandardStrip(
                         state = state,
-                        onMarginChange = { viewModel.updateMarginSize(it) },
-                        onFontChange = { viewModel.updateFontScale(it) },
-                        onAccentChange = { viewModel.updateAccentPalette(it) }
+                        pkg = pkg,
+                        activeText = activeText,
+                        onCondenseOnePage = { viewModel.condenseCurrentLetterToOnePage() }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     DocumentBodyArea(
@@ -180,7 +182,7 @@ fun StudioWorkspaceScreen(
                         activeText = activeText,
                         onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
                     )
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(if (state.isEditing) 72.dp else 24.dp))
                 }
             }
         } else {
@@ -255,11 +257,11 @@ fun StudioWorkspaceScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                    DocumentSettingsStrip(
+                    DocumentStandardStrip(
                         state = state,
-                        onMarginChange = { viewModel.updateMarginSize(it) },
-                        onFontChange = { viewModel.updateFontScale(it) },
-                        onAccentChange = { viewModel.updateAccentPalette(it) }
+                        pkg = pkg,
+                        activeText = activeText,
+                        onCondenseOnePage = { viewModel.condenseCurrentLetterToOnePage() }
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -292,7 +294,7 @@ fun StudioWorkspaceScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(if (state.isEditing) 72.dp else 24.dp))
             }
         }
     }
@@ -490,14 +492,31 @@ private fun DocumentActionBar(
 }
 
 @Composable
-private fun DocumentSettingsStrip(
+private fun DocumentStandardStrip(
     state: LetterStudioUiState,
-    onMarginChange: (MarginSize) -> Unit,
-    onFontChange: (FontScale) -> Unit,
-    onAccentChange: (AccentPalette) -> Unit
+    pkg: GeneratedLetterPackage,
+    activeText: String,
+    onCondenseOnePage: () -> Unit
 ) {
-    var marginMenu by remember { mutableStateOf(false) }
-    var fontMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val pageCount = remember(
+        activeText,
+        state.personalInfo,
+        state.professionalInfo,
+        pkg.regionalStandard,
+        state.layoutConfig,
+        pkg.jobInfo
+    ) {
+        PdfLetterExporter.measurePageCount(
+            context = context,
+            personalInfo = state.personalInfo,
+            professionalInfo = state.professionalInfo,
+            letterText = activeText,
+            standard = pkg.regionalStandard,
+            layoutConfig = state.layoutConfig,
+            jobInfo = pkg.jobInfo
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -508,96 +527,36 @@ private fun DocumentSettingsStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Tune,
-                    contentDescription = "Document Settings",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "LAYOUT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Box {
-                FilterChip(
-                    selected = false,
-                    onClick = { marginMenu = true },
-                    label = { Text("Margins: ${state.layoutConfig.marginSize.name.lowercase().replaceFirstChar { it.uppercase() }}") }
-                )
-                DropdownMenu(expanded = marginMenu, onDismissRequest = { marginMenu = false }) {
-                    MarginSize.entries.forEach { m ->
-                        DropdownMenuItem(
-                            text = { Text(m.label) },
-                            onClick = {
-                                onMarginChange(m)
-                                marginMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Box {
-                FilterChip(
-                    selected = false,
-                    onClick = { fontMenu = true },
-                    label = { Text("Font: ${state.layoutConfig.fontScale.name.lowercase().replaceFirstChar { it.uppercase() }}") }
-                )
-                DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
-                    FontScale.entries.forEach { f ->
-                        DropdownMenuItem(
-                            text = { Text(f.label) },
-                            onClick = {
-                                onFontChange(f)
-                                fontMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AccentPalette.entries.forEach { palette ->
-                    val selected = palette == state.layoutConfig.accentPalette
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(palette.hex))
-                            .then(
-                                if (selected) {
-                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onAccentChange(palette) }
-                            .testTag("accent_${palette.name}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = palette.label,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Word A4 standard active",
+                    tint = if (pageCount == 1) EmeraldGreen else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "A4 • Arial 12 pt • 2.54 cm Margins • 1.15 Spacing • ${if (pageCount == 1) "1 Page" else "$pageCount Pages"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            if (pageCount > 1) {
+                Spacer(modifier = Modifier.width(10.dp))
+                TextButton(
+                    onClick = onCondenseOnePage,
+                    modifier = Modifier.testTag("btn_condense_one_page")
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Fit 1 Page")
                 }
             }
         }
@@ -636,7 +595,8 @@ private fun DocumentBodyArea(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 EditorLabeledBlock(
-                    label = "COMPANY / INSTITUTION ADDRESS (LEFT)",
+                    label = "Company / Institution Address (Left)",
+                    placeholder = "e.g. CRDB Bank\nP.O. Box 1414\nDar es Salaam, Tanzania",
                     value = fields.employer,
                     onValueChange = { v -> onUpdateEditableFields { it.copy(employer = v) } },
                     minLines = 2,
@@ -645,7 +605,8 @@ private fun DocumentBodyArea(
                 )
 
                 EditorLabeledBlock(
-                    label = "SALUTATION (ABOVE REF)",
+                    label = "Salutation (Above REF)",
+                    placeholder = "e.g. Dear Sir/Madam,",
                     value = fields.salutation,
                     onValueChange = { v -> onUpdateEditableFields { it.copy(salutation = v) } },
                     singleLine = true,
@@ -653,7 +614,8 @@ private fun DocumentBodyArea(
                 )
 
                 EditorLabeledBlock(
-                    label = "SUBJECT TITLE (BOLD & UNDERLINED)",
+                    label = "Subject Title (Bold & Underlined)",
+                    placeholder = "e.g. REF: APPLICATION FOR THE POSITION OF ACCOUNTANT",
                     value = fields.subject,
                     onValueChange = { v -> onUpdateEditableFields { it.copy(subject = v) } },
                     singleLine = true,
@@ -661,7 +623,8 @@ private fun DocumentBodyArea(
                 )
 
                 EditorLabeledBlock(
-                    label = "LETTER BODY PARAGRAPHS",
+                    label = "Letter Body Paragraphs",
+                    placeholder = "Write or refine the body paragraphs of your letter...",
                     value = fields.body,
                     onValueChange = { v -> onUpdateEditableFields { it.copy(body = v) } },
                     minLines = 10,
@@ -670,7 +633,8 @@ private fun DocumentBodyArea(
                 )
 
                 EditorLabeledBlock(
-                    label = "CLOSING",
+                    label = "Closing",
+                    placeholder = "e.g. Yours faithfully,",
                     value = fields.closing,
                     onValueChange = { v -> onUpdateEditableFields { it.copy(closing = v) } },
                     singleLine = true,
@@ -691,9 +655,11 @@ private fun DocumentBodyArea(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorLabeledBlock(
     label: String,
+    placeholder: String,
     value: String,
     onValueChange: (String) -> Unit,
     singleLine: Boolean = false,
@@ -701,22 +667,50 @@ private fun EditorLabeledBlock(
     maxLines: Int = if (singleLine) 1 else 6,
     testTag: String
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val requester = remember { BringIntoViewRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+
+    rememberKeyboardVisibilityTrigger(
+        isFocused = isFocused,
+        textLength = value.length,
+        requester = requester,
+        fieldSize = fieldSize
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(requester)
+            .onSizeChanged { fieldSize = it },
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurface
         )
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    fontSize = 13.5.sp
+                )
+            },
             singleLine = singleLine,
             minLines = minLines,
             maxLines = maxLines,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF000000)),
+            colors = studioTextFieldColors(),
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { isFocused = it.isFocused }
                 .testTag(testTag)
         )
     }

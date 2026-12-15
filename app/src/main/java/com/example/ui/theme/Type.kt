@@ -33,6 +33,13 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
+val ArialBusinessFamily = FontFamily(
+    Font(R.font.arimo, FontWeight.Normal),
+    Font(R.font.arimo, FontWeight.Medium),
+    Font(R.font.arimo, FontWeight.SemiBold),
+    Font(R.font.arimo, FontWeight.Bold)
+)
+
 val LetterHubTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = PlusJakartaSansFamily,

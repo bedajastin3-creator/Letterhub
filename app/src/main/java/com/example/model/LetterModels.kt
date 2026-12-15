@@ -190,20 +190,20 @@ data class ParsedLetter(
 )
 
 enum class MarginSize(val label: String) {
-    COMPACT("Narrow (A4 Compact)"),
-    STANDARD("Standard Balanced"),
-    WIDE("Wide Generous")
+    COMPACT("Narrow (2.1 cm)"),
+    STANDARD("Standard Word (2.54 cm)"),
+    WIDE("Wide (3.0 cm)")
 }
 
 enum class FontScale(val label: String) {
-    SMALL("Compact (10.8pt)"),
-    MEDIUM("Clear Readable (11.8pt)"),
-    LARGE("Large Bold (12.6pt)")
+    SMALL("Arial 12 pt"),
+    MEDIUM("Arial 12 pt (Standard)"),
+    LARGE("Arial 12 pt (Clear)")
 }
 
 enum class AccentPalette(val label: String, val hex: Long) {
-    ROYAL_BLUE("Primary Blue", 0xFF0B5ED7),
-    CLASSIC_SLATE("Classic Slate", 0xFF64748B),
+    ROYAL_BLUE("Classic Word Black", 0xFF000000),
+    CLASSIC_SLATE("Classic Slate", 0xFF111827),
     EMERALD("Emerald Success", 0xFF198754),
     DEEP_GOLD("Deep Gold", 0xFFB45309)
 }
@@ -214,7 +214,7 @@ enum class SignatureMode {
 }
 
 data class DocumentLayoutConfig(
-    val marginSize: MarginSize = MarginSize.COMPACT,
+    val marginSize: MarginSize = MarginSize.STANDARD,
     val fontScale: FontScale = FontScale.MEDIUM,
     val signatureMode: SignatureMode = SignatureMode.TYPED,
     val accentPalette: AccentPalette = AccentPalette.ROYAL_BLUE

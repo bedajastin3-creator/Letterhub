@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,10 +56,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.ExperienceMatchType
 import com.example.ui.components.CountryGridSelector
 import com.example.ui.components.HeroStudioBanner
@@ -66,6 +74,8 @@ import com.example.ui.components.RecruitmentCoachCard
 import com.example.ui.components.SignatureSectionCard
 import com.example.ui.components.SkillChipsPreview
 import com.example.ui.components.WizardStepperBar
+import com.example.ui.components.rememberKeyboardVisibilityTrigger
+import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.viewmodel.LetterStudioUiState
 import com.example.ui.viewmodel.LetterStudioViewModel
@@ -147,7 +157,7 @@ fun WizardScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(72.dp))
         }
     }
 }
@@ -355,8 +365,11 @@ private fun StepBackgroundSection(
     ) {
         Column {
             Text(
-                text = "HIGHEST EDUCATION LEVEL",
-                style = MaterialTheme.typography.labelSmall,
+                text = "Highest Education Level",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -369,6 +382,7 @@ private fun StepBackgroundSection(
                     onValueChange = {},
                     readOnly = true,
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = educationExpanded) },
+                    colors = studioTextFieldColors(),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -429,6 +443,7 @@ private fun StepBackgroundSection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StepJobSection(
     state: LetterStudioUiState,
@@ -466,19 +481,40 @@ private fun StepJobSection(
                     )
                 }
             }
+            val urlRequester = remember { BringIntoViewRequester() }
+            var urlFocused by remember { mutableStateOf(false) }
+            var urlSize by remember { mutableStateOf(IntSize.Zero) }
+
+            rememberKeyboardVisibilityTrigger(
+                isFocused = urlFocused,
+                textLength = state.jobInfo.jobUrl.length,
+                requester = urlRequester,
+                fieldSize = urlSize
+            )
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(urlRequester)
+                    .onSizeChanged { urlSize = it },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
                     value = state.jobInfo.jobUrl,
                     onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobUrl = v) } },
-                    placeholder = { Text("https://...") },
+                    placeholder = {
+                        Text(
+                            text = "https://...",
+                            fontSize = 13.5.sp
+                        )
+                    },
                     singleLine = true,
+                    colors = studioTextFieldColors(),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .weight(1f)
+                        .onFocusChanged { urlFocused = it.isFocused }
                         .testTag("input_job_url")
                 )
                 Button(
@@ -548,8 +584,11 @@ private fun StepJobSection(
             // Experience question (Yes / Related / No)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "DO YOU HAVE EXPERIENCE IN THIS POSITION?",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Do You Have Experience in This Position?",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -665,8 +704,12 @@ private fun ExperienceYearsSlider(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "YEARS OF EXPERIENCE",
-                style = MaterialTheme.typography.labelSmall
+                text = "Years of Experience",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "$years Yr${if (years == 1) "" else "s"}",
@@ -706,9 +749,12 @@ private fun StepMarketSection(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "APPLICATION LETTER LANGUAGE",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
+                text = "Application Letter Language",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface
             )
             LanguageSelectorRow(
                 selectedLanguage = state.targetLanguage,

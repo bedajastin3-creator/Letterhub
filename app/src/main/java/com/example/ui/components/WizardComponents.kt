@@ -1,24 +1,30 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -32,22 +38,37 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -56,6 +77,7 @@ import com.example.model.TargetLanguage
 import com.example.ui.theme.CaveatSignatureFamily
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.RoyalBlue
+import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
@@ -197,6 +219,54 @@ fun WizardStepperBar(
 }
 
 @Composable
+fun studioTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberKeyboardVisibilityTrigger(
+    isFocused: Boolean,
+    textLength: Int,
+    requester: BringIntoViewRequester,
+    fieldSize: IntSize
+) {
+    val density = LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    val extraBottomPx = with(density) { 28.dp.toPx() }
+    val prevImeBottom = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isFocused, imeBottom, textLength) {
+        if (isFocused) {
+            // Wait briefly when keyboard animates open so scroll viewport finishes shrinking above keyboard
+            if (imeBottom > 0 || prevImeBottom.intValue != imeBottom) {
+                delay(75)
+            }
+            val targetRect = if (fieldSize.width > 0 && fieldSize.height > 0) {
+                Rect(
+                    left = 0f,
+                    top = 0f,
+                    right = fieldSize.width.toFloat(),
+                    bottom = fieldSize.height.toFloat() + extraBottomPx
+                )
+            } else {
+                null
+            }
+            requester.bringIntoView(targetRect)
+        }
+        prevImeBottom.intValue = imeBottom
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 fun LabeledTextField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -210,17 +280,40 @@ fun LabeledTextField(
     minLines: Int = 1,
     maxLines: Int = 1
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val focusManager = LocalFocusManager.current
+    var isFocused by remember { mutableStateOf(false) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    rememberKeyboardVisibilityTrigger(
+        isFocused = isFocused,
+        textLength = value.length,
+        requester = bringIntoViewRequester,
+        fieldSize = containerSize
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { containerSize = it }
+            .bringIntoViewRequester(bringIntoViewRequester)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
+                text = label,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (isRequired) {
                 Text(
                     text = " *",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    ),
                     color = MaterialTheme.colorScheme.error
                 )
             }
@@ -229,14 +322,34 @@ fun LabeledTextField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyMedium) },
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                )
+            },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            ),
+            colors = studioTextFieldColors(),
             isError = !errorMessage.isNullOrBlank(),
             singleLine = singleLine,
             minLines = minLines,
             maxLines = maxLines,
+            keyboardOptions = KeyboardOptions(
+                imeAction = if (singleLine) ImeAction.Next else ImeAction.Default
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+            ),
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { isFocused = it.isFocused }
                 .testTag(testTag)
         )
         if (!errorMessage.isNullOrBlank()) {
@@ -250,6 +363,7 @@ fun LabeledTextField(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SignatureSectionCard(
     signatureText: String,
@@ -265,27 +379,53 @@ fun SignatureSectionCard(
             null
         }
     }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    rememberKeyboardVisibilityTrigger(
+        isFocused = isFocused,
+        textLength = signatureText.length,
+        requester = bringIntoViewRequester,
+        fieldSize = containerSize
+    )
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { containerSize = it }
+            .bringIntoViewRequester(bringIntoViewRequester),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Text(
-            text = "LETTER SIGNATURE (OPTIONAL)",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.secondary
+            text = "Letter Signature (Optional)",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurface
         )
 
         OutlinedTextField(
             value = signatureText,
             onValueChange = onSignatureTextChange,
-            label = { Text("Typed handwritten signature") },
-            placeholder = { Text("e.g. J. Beda") },
+            placeholder = {
+                Text(
+                    text = "e.g. J. Beda",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
+                )
+            },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            ),
+            colors = studioTextFieldColors(),
             singleLine = true,
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { isFocused = it.isFocused }
                 .testTag("signature_text_input")
         )
 
