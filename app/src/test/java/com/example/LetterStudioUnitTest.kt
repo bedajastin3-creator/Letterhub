@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.ai.LetterParser
 import com.example.data.remote.JOBSREPORT_BASE_URL
+import com.example.export.PdfLetterExporter
 import com.example.model.JobInfo
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
@@ -230,5 +231,21 @@ class LetterStudioUnitTest {
         assertTrue(parsed.body.contains("University of Dodoma"))
         assertTrue(parsed.body.contains("Accounting"))
         assertEquals("REF: APPLICATION FOR THE POSITION OF ACCOUNTANT", parsed.subject)
+    }
+
+    @Test
+    fun `pdf exporter enforces A4 1_5cm side margins 1_8cm vertical margins and 14pt body typography`() {
+        assertEquals(595, PdfLetterExporter.A4_WIDTH)
+        assertEquals(842, PdfLetterExporter.A4_HEIGHT)
+        assertEquals(42.52f, PdfLetterExporter.MARGIN_LEFT_RIGHT_15_CM, 0.01f)
+        assertEquals(51.02f, PdfLetterExporter.MARGIN_TOP_BOTTOM_18_CM, 0.01f)
+        assertEquals(14f, PdfLetterExporter.BODY_FONT_SIZE_PT, 0.01f)
+        assertEquals(13f, PdfLetterExporter.META_FONT_SIZE_PT, 0.01f)
+        assertEquals(13f, PdfLetterExporter.SUBJECT_FONT_SIZE_PT, 0.01f)
+        assertEquals(16f, PdfLetterExporter.TOP_NAME_FONT_SIZE_PT, 0.01f)
+        assertEquals(1.2f, PdfLetterExporter.LINE_SPACING_MULT, 0.01f)
+
+        val contentWidthRatio = (PdfLetterExporter.A4_WIDTH - PdfLetterExporter.MARGIN_LEFT_RIGHT_15_CM * 2f) / PdfLetterExporter.A4_WIDTH
+        assertTrue(contentWidthRatio >= 0.85f)
     }
 }

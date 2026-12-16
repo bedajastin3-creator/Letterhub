@@ -438,23 +438,23 @@ class LetterStudioViewModel @JvmOverloads constructor(
         val pkg = state.currentPackage ?: return
         when (state.activeTab) {
             StudioTab.APPLICATION -> {
-                val condensed = LetterParser.condenseLetterForOnePage(state.editedApplicationText, maxWords = 200)
+                val condensed = LetterParser.condenseLetterForOnePage(state.editedApplicationText, maxWords = 185)
                 _uiState.update {
                     it.copy(
                         editedApplicationText = condensed,
                         editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
-                        snackbarMessage = "Letter condensed concisely for 1 A4 page (Arial 12 pt)"
+                        snackbarMessage = "Letter condensed concisely for 1 A4 page (Arial 14 pt)"
                     )
                 }
                 saveCurrentEditsToDatabase()
             }
             StudioTab.COVER -> {
-                val condensed = LetterParser.condenseLetterForOnePage(state.editedCoverText, maxWords = 195)
+                val condensed = LetterParser.condenseLetterForOnePage(state.editedCoverText, maxWords = 185)
                 _uiState.update {
                     it.copy(
                         editedCoverText = condensed,
                         editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
-                        snackbarMessage = "Cover letter condensed concisely for 1 A4 page (Arial 12 pt)"
+                        snackbarMessage = "Cover letter condensed concisely for 1 A4 page (Arial 14 pt)"
                     )
                 }
                 saveCurrentEditsToDatabase()

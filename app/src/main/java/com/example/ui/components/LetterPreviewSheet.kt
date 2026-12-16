@@ -50,11 +50,15 @@ fun LetterPreviewSheet(
 ) {
     val parsed = remember(letterText) { LetterParser.parse(letterText) }
 
-    // Consistent Word A4 proportions scaled for effortless mobile legibility without zooming:
-    // Name = 15pt bold (18.5.sp), all standard text (address, date, body, subject, closing, contact) = 12pt (15.sp).
-    val bodySp = 15.sp
-    val topNameSp = 18.5.sp
-    val lineHeightSp = 19.5.sp
+    // Proportional Word A4 layout matching PdfLetterExporter:
+    // Top applicant name = 16pt bold, body/salutation/closing = 14pt (1.2 line spacing),
+    // address/date/contact = 13pt, subject = 13pt bold underlined, wider ~1.5 cm margins.
+    val topNameSp = 17.5.sp
+    val topNameLineHeightSp = 21.sp
+    val bodySp = 15.5.sp
+    val bodyLineHeightSp = 18.6.sp
+    val metaSp = 14.5.sp
+    val metaLineHeightSp = 17.4.sp
 
     val paperBlack = Color(0xFF000000)
     val signatureDivider = Color(0xFF94A3B8)
@@ -76,8 +80,8 @@ fun LetterPreviewSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             val cleanDate = LetterParser.fallbackFormattedDate(parsed.date)
             val employerLines = remember(parsed.employer, jobInfo.companyName, jobInfo.companyAddress) {
@@ -105,8 +109,8 @@ fun LetterPreviewSheet(
                 body = cleanBody
             )
 
-            // 1. Applicant's name (14-16pt bold equivalent) and address (12pt equivalent)
-            // 2. Date (12pt equivalent)
+            // 1. Applicant's name (16 pt bold) and return address (13 pt), right-aligned
+            // 2. Date (13 pt), right-aligned
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.End
@@ -116,7 +120,7 @@ fun LetterPreviewSheet(
                     fontFamily = ArialBusinessFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = topNameSp,
-                    lineHeight = 23.sp,
+                    lineHeight = topNameLineHeightSp,
                     color = paperBlack,
                     textAlign = TextAlign.End
                 )
@@ -125,20 +129,20 @@ fun LetterPreviewSheet(
                         text = line,
                         fontFamily = ArialBusinessFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = bodySp,
-                        lineHeight = lineHeightSp,
+                        fontSize = metaSp,
+                        lineHeight = metaLineHeightSp,
                         color = paperBlack,
                         textAlign = TextAlign.End
                     )
                 }
                 if (cleanDate.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = cleanDate,
                         fontFamily = ArialBusinessFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = bodySp,
-                        lineHeight = lineHeightSp,
+                        fontSize = metaSp,
+                        lineHeight = metaLineHeightSp,
                         color = paperBlack,
                         textAlign = TextAlign.End
                     )
@@ -147,7 +151,7 @@ fun LetterPreviewSheet(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // 3. Recipient organisation and address (12pt equivalent)
+            // 3. Recipient organisation and address (13 pt, company bold), left-aligned
             if (employerLines.isNotEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -158,15 +162,15 @@ fun LetterPreviewSheet(
                             text = line,
                             fontFamily = ArialBusinessFamily,
                             fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = bodySp,
-                            lineHeight = lineHeightSp,
+                            fontSize = metaSp,
+                            lineHeight = metaLineHeightSp,
                             color = paperBlack
                         )
                     }
                 }
             }
 
-            // 4. Salutation (12pt equivalent)
+            // 4. Salutation (14 pt), left-aligned
             if (cleanSalutation.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -174,27 +178,29 @@ fun LetterPreviewSheet(
                     fontFamily = ArialBusinessFamily,
                     fontWeight = FontWeight.Normal,
                     fontSize = bodySp,
-                    lineHeight = lineHeightSp,
+                    lineHeight = bodyLineHeightSp,
                     color = paperBlack
                 )
             }
 
-            // 5. Subject heading in bold (12pt bold underlined)
+            // 5. Subject heading (13 pt bold underlined), left-aligned
             if (cleanSubject.isNotBlank()) {
                 Text(
                     text = cleanSubject.uppercase(),
                     fontFamily = ArialBusinessFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = bodySp,
-                    lineHeight = lineHeightSp,
+                    fontSize = metaSp,
+                    lineHeight = metaLineHeightSp,
                     color = paperBlack,
                     textDecoration = TextDecoration.Underline
                 )
             }
 
-            // 6. Main letter paragraphs (12pt equivalent, consistent paragraph spacing)
+            // 6. Main letter paragraphs (14 pt, 1.2 line spacing, no unnecessary indentation)
             val paragraphs = remember(cleanBody) {
-                cleanBody.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }
+                cleanBody.split(Regex("\n\\s*\n"))
+                    .map { para -> para.lines().joinToString("\n") { it.trimStart() }.trim() }
+                    .filter { it.isNotEmpty() }
             }
             paragraphs.forEach { paragraph ->
                 val isRefHeading = LetterParser.isSubjectLine(paragraph) && !paragraph.contains('\n')
@@ -202,14 +208,14 @@ fun LetterPreviewSheet(
                     text = paragraph,
                     fontFamily = ArialBusinessFamily,
                     fontWeight = if (isRefHeading) FontWeight.Bold else FontWeight.Normal,
-                    fontSize = bodySp,
-                    lineHeight = lineHeightSp,
+                    fontSize = if (isRefHeading) metaSp else bodySp,
+                    lineHeight = if (isRefHeading) metaLineHeightSp else bodyLineHeightSp,
                     color = paperBlack,
                     textDecoration = if (isRefHeading) TextDecoration.Underline else TextDecoration.None
                 )
             }
 
-            // 7. Complimentary closing (12pt equivalent)
+            // 7. Complimentary closing (14 pt), left-aligned
             if (cleanClosing.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -217,12 +223,12 @@ fun LetterPreviewSheet(
                     fontFamily = ArialBusinessFamily,
                     fontWeight = FontWeight.Normal,
                     fontSize = bodySp,
-                    lineHeight = lineHeightSp,
+                    lineHeight = bodyLineHeightSp,
                     color = paperBlack
                 )
             }
 
-            // 8. Signature space & 9. Applicant's full name and contact details (12pt equivalent)
+            // 8. Signature space & 9. Applicant's full name and contact details (13 pt), visible & left-aligned
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.padding(top = 2.dp)
@@ -260,16 +266,16 @@ fun LetterPreviewSheet(
                     text = personalInfo.fullName,
                     fontFamily = ArialBusinessFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = bodySp,
-                    lineHeight = lineHeightSp,
+                    fontSize = metaSp,
+                    lineHeight = metaLineHeightSp,
                     color = paperBlack
                 )
                 if (personalInfo.phone.isNotBlank()) {
                     Text(
                         text = "Phone: ${personalInfo.phone}",
                         fontFamily = ArialBusinessFamily,
-                        fontSize = bodySp,
-                        lineHeight = lineHeightSp,
+                        fontSize = metaSp,
+                        lineHeight = metaLineHeightSp,
                         color = paperBlack
                     )
                 }
@@ -277,8 +283,8 @@ fun LetterPreviewSheet(
                     Text(
                         text = "Email: ${personalInfo.email}",
                         fontFamily = ArialBusinessFamily,
-                        fontSize = bodySp,
-                        lineHeight = lineHeightSp,
+                        fontSize = metaSp,
+                        lineHeight = metaLineHeightSp,
                         color = paperBlack
                     )
                 }
@@ -290,8 +296,8 @@ fun LetterPreviewSheet(
                     Text(
                         text = professionalInfo.currentPosition,
                         fontFamily = ArialBusinessFamily,
-                        fontSize = bodySp,
-                        lineHeight = lineHeightSp,
+                        fontSize = metaSp,
+                        lineHeight = metaLineHeightSp,
                         color = paperBlack
                     )
                 }

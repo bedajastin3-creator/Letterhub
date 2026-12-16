@@ -112,7 +112,7 @@ class LiveBackendRepository(
             )
         }
 
-            val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 180-205 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 12pt with 2.54 cm margins and 1.15 line spacing.]"
+            val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 170-190 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 14pt with 1.5 cm side margins, 1.8 cm top/bottom margins, and 1.2 line spacing.]"
 
             val request = GenerateLetterRequest(
                 personalInfo = RemotePersonalInfoDto(
@@ -164,7 +164,7 @@ class LiveBackendRepository(
         } else {
             body.coverLetter
         }
-        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(cleanedCover, maxWords = 200)
+        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(cleanedCover, maxWords = 190)
 
         val pkg = GeneratedLetterPackage(
             id = body.id?.takeIf { it.isNotBlank() } ?: "letter_${UUID.randomUUID().toString().take(8)}",
@@ -234,7 +234,7 @@ class LiveBackendRepository(
             result = sanitizeBodySection(result)
         }
 
-        return LetterParser.condenseLetterForOnePage(result, maxWords = 205)
+        return LetterParser.condenseLetterForOnePage(result, maxWords = 190)
     }
 
     private fun sanitizeBodySection(rawLetter: String): String {
