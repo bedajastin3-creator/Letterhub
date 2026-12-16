@@ -59,3 +59,23 @@ data class LetterRecordEntity(
     val recommendationsJoined: String,
     val cvImprovementsJoined: String
 )
+
+@Entity(tableName = "user_accounts")
+data class UserAccountEntity(
+    @PrimaryKey val mobileNumber: String,
+    val fullName: String,
+    val passwordSalt: String,
+    val passwordHash: String,
+    val balanceTsh: Long = 0L,
+    val isLoggedIn: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "wallet_transactions")
+data class WalletTransactionEntity(
+    @PrimaryKey val id: String,
+    val mobileNumber: String,
+    val amountTsh: Long,
+    val description: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

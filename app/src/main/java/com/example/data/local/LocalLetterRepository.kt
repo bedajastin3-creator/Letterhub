@@ -9,8 +9,11 @@ import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
+import com.example.model.UserAccount
+import com.example.model.WalletTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private const val LIST_SEPARATOR = "\u001F"
 
@@ -38,6 +41,125 @@ class LocalLetterRepository(private val dao: LetterDao) {
 
     val savedLettersFlow: Flow<List<GeneratedLetterPackage>> = dao.observeAllLetters().map { entities ->
         entities.map { it.toDomain() }
+    }
+
+    val loggedInAccountFlow: Flow<UserAccount?> = dao.observeLoggedInAccount().map { entity ->
+        entity?.let {
+            UserAccount(
+                mobileNumber = it.mobileNumber,
+                fullName = it.fullName,
+                balanceTsh = it.balanceTsh,
+                createdAtMillis = it.createdAtMillis
+            )
+        }
+    }
+
+    fun observeWalletTransactions(mobileNumber: String): Flow<List<WalletTransaction>> {
+        val normalized = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        return dao.observeWalletTransactions(normalized).map { list ->
+            list.map {
+                WalletTransaction(
+                    id = it.id,
+                    mobileNumber = it.mobileNumber,
+                    amountTsh = it.amountTsh,
+                    description = it.description,
+                    createdAtMillis = it.createdAtMillis
+                )
+            }
+        }
+    }
+
+    suspend fun registerAccount(fullName: String, mobileNumber: String, password: String): Result<UserAccount> {
+        val cleanName = fullName.trim()
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        if (cleanName.length < 2) {
+            return Result.failure(IllegalArgumentException("Please enter your full name."))
+        }
+        if (!PasswordHasher.isValidMobileNumber(cleanMobile)) {
+            return Result.failure(IllegalArgumentException("Enter a valid mobile number (e.g. 0712345678)."))
+        }
+        if (password.length < 6) {
+            return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        }
+        val existing = dao.findAccountByMobile(cleanMobile)
+        if (existing != null) {
+            return Result.failure(IllegalStateException("An account with this mobile number already exists. Please log in."))
+        }
+
+        val salt = PasswordHasher.generateSalt()
+        val hash = PasswordHasher.hashPassword(password, salt)
+        val now = System.currentTimeMillis()
+        dao.clearAllSessions()
+        val entity = UserAccountEntity(
+            mobileNumber = cleanMobile,
+            fullName = cleanName,
+            passwordSalt = salt,
+            passwordHash = hash,
+            balanceTsh = 0L,
+            isLoggedIn = true,
+            createdAtMillis = now
+        )
+        dao.insertAccount(entity)
+        return Result.success(
+            UserAccount(
+                mobileNumber = entity.mobileNumber,
+                fullName = entity.fullName,
+                balanceTsh = entity.balanceTsh,
+                createdAtMillis = entity.createdAtMillis
+            )
+        )
+    }
+
+    suspend fun loginAccount(mobileNumber: String, password: String): Result<UserAccount> {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        if (!PasswordHasher.isValidMobileNumber(cleanMobile)) {
+            return Result.failure(IllegalArgumentException("Enter your registered mobile number."))
+        }
+        if (password.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter your password."))
+        }
+        val existing = dao.findAccountByMobile(cleanMobile)
+            ?: return Result.failure(IllegalArgumentException("No account found for this mobile number."))
+        if (!PasswordHasher.verifyPassword(password, existing.passwordSalt, existing.passwordHash)) {
+            return Result.failure(IllegalArgumentException("Incorrect password. Please try again."))
+        }
+        dao.clearAllSessions()
+        dao.markAccountLoggedIn(cleanMobile)
+        return Result.success(
+            UserAccount(
+                mobileNumber = existing.mobileNumber,
+                fullName = existing.fullName,
+                balanceTsh = existing.balanceTsh,
+                createdAtMillis = existing.createdAtMillis
+            )
+        )
+    }
+
+    suspend fun logoutAccount() {
+        dao.clearAllSessions()
+    }
+
+    suspend fun topUpAccountBalance(mobileNumber: String, amountTsh: Long): Result<Long> {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        if (amountTsh < 500L) {
+            return Result.failure(IllegalArgumentException("Minimum top-up amount is TSh 500."))
+        }
+        if (amountTsh > 10_000_000L) {
+            return Result.failure(IllegalArgumentException("Maximum single top-up is TSh 10,000,000."))
+        }
+        val account = dao.findAccountByMobile(cleanMobile)
+            ?: return Result.failure(IllegalStateException("Account session not found."))
+        dao.addBalanceTsh(cleanMobile, amountTsh)
+        dao.insertWalletTransaction(
+            WalletTransactionEntity(
+                id = "tx_${UUID.randomUUID().toString().take(10)}",
+                mobileNumber = cleanMobile,
+                amountTsh = amountTsh,
+                description = "Account Balance Top-Up",
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+        return Result.success(account.balanceTsh + amountTsh)
     }
 
     suspend fun saveProfile(personalInfo: PersonalInfo, professionalInfo: ProfessionalInfo) {

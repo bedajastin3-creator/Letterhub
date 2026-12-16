@@ -250,3 +250,18 @@ data class CuratedJobOpportunity(
     val suggestedCountry: TargetCountry,
     val tag: String
 )
+
+data class UserAccount(
+    val mobileNumber: String,
+    val fullName: String,
+    val balanceTsh: Long = 0L,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class WalletTransaction(
+    val id: String,
+    val mobileNumber: String,
+    val amountTsh: Long,
+    val description: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

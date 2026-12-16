@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.ai.LetterParser
+import com.example.data.local.PasswordHasher
 import com.example.data.remote.JOBSREPORT_BASE_URL
 import com.example.export.PdfLetterExporter
 import com.example.model.JobInfo
@@ -8,7 +9,10 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.TargetCountry
+import com.example.model.TargetLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -247,5 +251,78 @@ class LetterStudioUnitTest {
 
         val contentWidthRatio = (PdfLetterExporter.A4_WIDTH - PdfLetterExporter.MARGIN_LEFT_RIGHT_15_CM * 2f) / PdfLetterExporter.A4_WIDTH
         assertTrue(contentWidthRatio >= 0.85f)
+    }
+
+    @Test
+    fun `ensureCompleteSections recovers missing subject body and closing on incomplete response`() {
+        val personal = PersonalInfo(
+            fullName = "Jastin Beda",
+            phone = "0616069692",
+            email = "bedajastin3@gmail.com",
+            address = "P.o.Box 1414, Kagera"
+        )
+        val professional = ProfessionalInfo(
+            highestEducation = "Bachelor's Degree",
+            university = "University of Dodoma",
+            fieldOfStudy = "Bachelor of Education"
+        )
+        val job = JobInfo(
+            jobTitle = "Teacher",
+            companyName = "St Thomas School Engaruka",
+            companyAddress = "P.o.Box 1244, Kilimanjaro"
+        )
+
+        val incomplete = """
+            <!-- SECTION_APPLICANT -->
+            Jastin Beda
+            P.o.Box 1414
+            Kagera
+            <!-- SECTION_BODY -->
+            [WRITE BODY HERE]
+        """.trimIndent()
+
+        assertTrue(LetterParser.isBodyMissingOrPlaceholder(incomplete))
+
+        val completed = LetterParser.ensureCompleteSections(
+            rawLetter = incomplete,
+            personalInfo = personal,
+            professionalInfo = professional,
+            jobInfo = job,
+            regionalStandard = RegionalStandard.EAST_AFRICAN_FORMAL,
+            targetLanguage = TargetLanguage.ENGLISH
+        )
+
+        val parsed = LetterParser.parse(completed)
+        assertTrue(parsed.subject.contains("TEACHER"))
+        assertTrue(LetterParser.countWords(parsed.body) >= 35)
+        assertTrue(parsed.body.contains("St Thomas School Engaruka"))
+        assertEquals("Yours sincerely,", parsed.closing)
+    }
+
+    @Test
+    fun `password hasher uses unique salts and verifies passwords accurately`() {
+        val salt1 = PasswordHasher.generateSalt()
+        val salt2 = PasswordHasher.generateSalt()
+        assertNotEquals(salt1, salt2)
+
+        val hash1 = PasswordHasher.hashPassword("SecretPass123", salt1)
+        val hash2 = PasswordHasher.hashPassword("SecretPass123", salt2)
+        assertNotEquals(hash1, hash2)
+
+        assertTrue(PasswordHasher.verifyPassword("SecretPass123", salt1, hash1))
+        assertFalse(PasswordHasher.verifyPassword("WrongPass123", salt1, hash1))
+        assertFalse(PasswordHasher.verifyPassword("", salt1, hash1))
+    }
+
+    @Test
+    fun `mobile normalization validation and TSh formatting behave accurately`() {
+        assertEquals("0712345678", PasswordHasher.normalizeMobileNumber(" 0712-345 678 "))
+        assertTrue(PasswordHasher.isValidMobileNumber("0712 345 678"))
+        assertTrue(PasswordHasher.isValidMobileNumber("+255712345678"))
+        assertFalse(PasswordHasher.isValidMobileNumber("12345"))
+        assertFalse(PasswordHasher.isValidMobileNumber("0712abc678"))
+
+        assertEquals("TSh 0", PasswordHasher.formatTsh(0L))
+        assertEquals("TSh 25,000", PasswordHasher.formatTsh(25_000L))
     }
 }

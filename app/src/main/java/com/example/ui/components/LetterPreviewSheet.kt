@@ -34,6 +34,7 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.SignatureMode
+import com.example.model.TargetLanguage
 import com.example.ui.theme.ArialBusinessFamily
 import com.example.ui.theme.CaveatSignatureFamily
 import java.io.File
@@ -92,13 +93,32 @@ fun LetterPreviewSheet(
                 )
             }
             val rawSubject = LetterParser.stripMarkdownAndHtml(parsed.subject)
+            val rawBodyText = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else letterText)
+            val rawClosing = LetterParser.stripMarkdownAndHtml(parsed.closing)
+            val isSwahili = rawSubject.startsWith("YAH", ignoreCase = true) ||
+                rawClosing.contains("Wako", ignoreCase = true) ||
+                rawBodyText.startsWith("Tafadhali rejea", ignoreCase = true)
             val cleanSubject = if (rawSubject.isNotBlank()) {
                 LetterParser.formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+            } else if (jobInfo.jobTitle.isNotBlank()) {
+                if (isSwahili) "YAH: MAOMBI YA NAFASI YA ${jobInfo.jobTitle.trim().uppercase()}"
+                else LetterParser.formatSubjectHeading("", jobInfo.jobTitle)
             } else {
                 ""
             }
-            val cleanBody = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else letterText)
-            val cleanClosing = LetterParser.stripMarkdownAndHtml(parsed.closing)
+            val cleanBody = if (rawBodyText.isBlank()) {
+                LetterParser.buildFallbackBody(
+                    personalInfo = personalInfo,
+                    professionalInfo = professionalInfo,
+                    jobInfo = jobInfo,
+                    targetLanguage = if (isSwahili) TargetLanguage.SWAHILI else TargetLanguage.ENGLISH
+                )
+            } else {
+                rawBodyText
+            }
+            val cleanClosing = rawClosing.ifBlank {
+                if (isSwahili) "Wako mwaminifu," else "Yours sincerely,"
+            }
             val cleanSalutation = LetterParser.resolveSalutation(
                 rawSalutation = parsed.salutation,
                 regionalStandard = regionalStandard,

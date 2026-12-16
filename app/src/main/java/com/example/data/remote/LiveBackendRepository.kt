@@ -156,15 +156,26 @@ class LiveBackendRepository(
         val standard = mapRegionalStandard(body.regionalStandard, targetCountry)
         val normalizedApplicationLetter = normalizeGeneratedLetter(
             rawLetter = body.applicationLetter,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
             standard = standard,
-            jobInfo = jobInfo
+            jobInfo = jobInfo,
+            targetLanguage = targetLanguage
         )
-        val cleanedCover = if (jobInfo.experienceType == ExperienceMatchType.NO) {
+        val rawCover = if (jobInfo.experienceType == ExperienceMatchType.NO) {
             sanitizeBodySection(body.coverLetter)
         } else {
             body.coverLetter
         }
-        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(cleanedCover, maxWords = 190)
+        val completeCover = LetterParser.ensureCompleteSections(
+            rawLetter = rawCover,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            jobInfo = jobInfo,
+            regionalStandard = standard,
+            targetLanguage = targetLanguage
+        )
+        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(completeCover, maxWords = 190)
 
         val pkg = GeneratedLetterPackage(
             id = body.id?.takeIf { it.isNotBlank() } ?: "letter_${UUID.randomUUID().toString().take(8)}",
@@ -198,8 +209,11 @@ class LiveBackendRepository(
 
     private fun normalizeGeneratedLetter(
         rawLetter: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
         standard: RegionalStandard,
-        jobInfo: JobInfo
+        jobInfo: JobInfo,
+        targetLanguage: TargetLanguage
     ): String {
         val parsed = LetterParser.parse(rawLetter)
         var result = rawLetter
@@ -216,7 +230,7 @@ class LiveBackendRepository(
         if (variedSalutation.isNotBlank() && result.contains("<!-- SECTION_SALUTATION -->")) {
             result = result.replace(
                 Regex("(<!-- SECTION_SALUTATION -->\\s*)([^\\r\\n<]+)"),
-                "$1$variedSalutation"
+                "$1${Regex.escapeReplacement(variedSalutation)}"
             )
         }
 
@@ -225,7 +239,7 @@ class LiveBackendRepository(
             if (formattedSubject.isNotBlank()) {
                 result = result.replace(
                     Regex("(<!-- SECTION_SUBJECT -->\\s*)([^\\r\\n<]+)"),
-                    "$1$formattedSubject"
+                    "$1${Regex.escapeReplacement(formattedSubject)}"
                 )
             }
         }
@@ -234,15 +248,24 @@ class LiveBackendRepository(
             result = sanitizeBodySection(result)
         }
 
-        return LetterParser.condenseLetterForOnePage(result, maxWords = 190)
+        val completed = LetterParser.ensureCompleteSections(
+            rawLetter = result,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            jobInfo = jobInfo,
+            regionalStandard = standard,
+            targetLanguage = targetLanguage
+        )
+
+        return LetterParser.condenseLetterForOnePage(completed, maxWords = 190)
     }
 
     private fun sanitizeBodySection(rawLetter: String): String {
         val bodyMarker = "<!-- SECTION_BODY -->"
-        val start = rawLetter.indexOf(bodyMarker)
+        val start = rawLetter.indexOf(bodyMarker, ignoreCase = true)
         if (start == -1) return LetterParser.sanitizeNoExperienceClaims(rawLetter)
         val contentStart = start + bodyMarker.length
-        val nextMarkerIdx = rawLetter.indexOf("<!-- SECTION_", contentStart)
+        val nextMarkerIdx = rawLetter.indexOf("<!-- SECTION_", contentStart, ignoreCase = true)
         val rawBody = if (nextMarkerIdx != -1) {
             rawLetter.substring(contentStart, nextMarkerIdx)
         } else {
@@ -282,35 +305,58 @@ class LiveBackendRepository(
         val candidateResp = api.getCandidateByEmail(email.trim())
         val candidateId = candidateResp.candidate?.id ?: return emptyList()
         val lettersResp = api.getLettersForCandidate(candidateId)
-        return lettersResp.letters.map { dto ->
-            val country = TargetCountry.fromNameOrDefault(dto.targetCountry ?: "Tanzania")
-            val standard = mapRegionalStandard(dto.regionalStandard, country)
-            GeneratedLetterPackage(
-                id = dto.id,
-                createdAtMillis = parseIsoMillis(dto.createdAt),
-                personalInfo = fallbackPersonal,
-                professionalInfo = fallbackProfessional,
-                jobInfo = JobInfo(
+        return lettersResp.letters
+            .filter { !LetterParser.isBodyMissingOrPlaceholder(it.applicationLetterText) }
+            .map { dto ->
+                val country = TargetCountry.fromNameOrDefault(dto.targetCountry ?: "Tanzania")
+                val standard = mapRegionalStandard(dto.regionalStandard, country)
+                val jobInfo = JobInfo(
                     jobTitle = dto.title.orEmpty(),
                     companyName = dto.companyName.orEmpty(),
                     jobDescription = dto.description.orEmpty()
-                ),
-                targetCountry = country,
-                targetLanguage = TargetLanguage.ENGLISH,
-                applicationLetter = dto.applicationLetterText,
-                coverLetter = dto.coverLetterText,
-                originalApplicationLetter = dto.applicationLetterText,
-                originalCoverLetter = dto.coverLetterText,
-                atsAnalysis = AtsAnalysis(
-                    matchScore = dto.matchScore ?: 70,
-                    matchingSkills = dto.matchingSkills.orEmpty(),
-                    missingSkills = dto.missingSkills.orEmpty(),
-                    recommendations = dto.recommendations.orEmpty(),
-                    cvImprovements = dto.cvImprovements.orEmpty()
-                ),
-                regionalStandard = standard
-            )
-        }
+                )
+                val safeApp = LetterParser.ensureCompleteSections(
+                    rawLetter = dto.applicationLetterText,
+                    personalInfo = fallbackPersonal,
+                    professionalInfo = fallbackProfessional,
+                    jobInfo = jobInfo,
+                    regionalStandard = standard,
+                    targetLanguage = TargetLanguage.ENGLISH
+                )
+                val safeCover = if (dto.coverLetterText.isNotBlank()) {
+                    LetterParser.ensureCompleteSections(
+                        rawLetter = dto.coverLetterText,
+                        personalInfo = fallbackPersonal,
+                        professionalInfo = fallbackProfessional,
+                        jobInfo = jobInfo,
+                        regionalStandard = standard,
+                        targetLanguage = TargetLanguage.ENGLISH
+                    )
+                } else {
+                    safeApp
+                }
+                GeneratedLetterPackage(
+                    id = dto.id,
+                    createdAtMillis = parseIsoMillis(dto.createdAt),
+                    personalInfo = fallbackPersonal,
+                    professionalInfo = fallbackProfessional,
+                    jobInfo = jobInfo,
+                    targetCountry = country,
+                    targetLanguage = TargetLanguage.ENGLISH,
+                    applicationLetter = safeApp,
+                    coverLetter = safeCover,
+                    originalApplicationLetter = safeApp,
+                    originalCoverLetter = safeCover,
+                    atsAnalysis = AtsAnalysis(
+                        matchScore = dto.matchScore ?: 70,
+                        matchingSkills = dto.matchingSkills.orEmpty(),
+                        missingSkills = dto.missingSkills.orEmpty(),
+                        recommendations = dto.recommendations.orEmpty(),
+                        cvImprovements = dto.cvImprovements.orEmpty()
+                    ),
+                    regionalStandard = standard
+                )
+            }
     }
 
     suspend fun syncCandidateProfile(personalInfo: PersonalInfo, professionalInfo: ProfessionalInfo) {

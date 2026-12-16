@@ -20,13 +20,18 @@ import com.example.model.MarginSize
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.SignatureMode
+import com.example.data.local.PasswordHasher
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
+import com.example.model.UserAccount
+import com.example.model.WalletTransaction
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -65,7 +70,13 @@ data class LetterStudioUiState(
     val showArchiveSheet: Boolean = false,
     val archiveSearchQuery: String = "",
     val isSyncingCloud: Boolean = false,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val isAuthLoading: Boolean = true,
+    val currentAccount: UserAccount? = null,
+    val isInLetterWorkspace: Boolean = false,
+    val authError: String? = null,
+    val isAuthBusy: Boolean = false,
+    val walletTransactions: List<WalletTransaction> = emptyList()
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -83,6 +94,9 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     private val _uiState = MutableStateFlow(LetterStudioUiState())
     val uiState: StateFlow<LetterStudioUiState> = _uiState.asStateFlow()
+
+    private var walletTxJob: Job? = null
+    private var observedWalletMobile: String? = null
 
     val savedLetters: StateFlow<List<GeneratedLetterPackage>> = repository.savedLettersFlow
         .stateIn(
@@ -120,6 +134,167 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     syncHistoryFromCloud(personal.email)
                 }
             }
+        }
+
+        viewModelScope.launch {
+            repository.loggedInAccountFlow.collectLatest { account ->
+                if (account == null) {
+                    walletTxJob?.cancel()
+                    walletTxJob = null
+                    observedWalletMobile = null
+                    _uiState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            currentAccount = null,
+                            isInLetterWorkspace = false,
+                            isInStudio = false,
+                            walletTransactions = emptyList()
+                        )
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val updatedPersonal = state.personalInfo.copy(
+                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
+                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                        )
+                        state.copy(
+                            isAuthLoading = false,
+                            currentAccount = account,
+                            personalInfo = updatedPersonal
+                        )
+                    }
+                    if (observedWalletMobile != account.mobileNumber) {
+                        observedWalletMobile = account.mobileNumber
+                        walletTxJob?.cancel()
+                        walletTxJob = viewModelScope.launch {
+                            repository.observeWalletTransactions(account.mobileNumber).collectLatest { txs ->
+                                _uiState.update { it.copy(walletTransactions = txs) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearAuthError() {
+        _uiState.update { it.copy(authError = null) }
+    }
+
+    fun registerAccount(
+        fullName: String,
+        mobileNumber: String,
+        password: String,
+        confirmPassword: String
+    ) {
+        if (password != confirmPassword) {
+            _uiState.update { it.copy(authError = "Passwords do not match.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, authError = null) }
+            val result = repository.registerAccount(fullName, mobileNumber, password)
+            result.onSuccess { account ->
+                _uiState.update { state ->
+                    state.copy(
+                        isAuthBusy = false,
+                        currentAccount = account,
+                        isInLetterWorkspace = false,
+                        isInStudio = false,
+                        authError = null,
+                        personalInfo = state.personalInfo.copy(
+                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
+                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                        ),
+                        snackbarMessage = "Account created. Welcome, ${account.fullName}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        authError = err.message ?: "Unable to create account."
+                    )
+                }
+            }
+        }
+    }
+
+    fun loginAccount(mobileNumber: String, password: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, authError = null) }
+            val result = repository.loginAccount(mobileNumber, password)
+            result.onSuccess { account ->
+                _uiState.update { state ->
+                    state.copy(
+                        isAuthBusy = false,
+                        currentAccount = account,
+                        isInLetterWorkspace = false,
+                        isInStudio = false,
+                        authError = null,
+                        personalInfo = state.personalInfo.copy(
+                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
+                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                        ),
+                        snackbarMessage = "Welcome back, ${account.fullName}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        authError = err.message ?: "Sign in failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun logoutAccount() {
+        viewModelScope.launch {
+            repository.logoutAccount()
+            _uiState.update {
+                it.copy(
+                    currentAccount = null,
+                    isInLetterWorkspace = false,
+                    isInStudio = false,
+                    showArchiveSheet = false,
+                    authError = null,
+                    snackbarMessage = "Signed out of your account"
+                )
+            }
+        }
+    }
+
+    fun topUpBalance(amountTsh: Long, onResult: (Result<Long>) -> Unit) {
+        val mobile = _uiState.value.currentAccount?.mobileNumber
+        if (mobile.isNullOrBlank()) {
+            onResult(Result.failure(IllegalStateException("Please sign in first.")))
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.topUpAccountBalance(mobile, amountTsh)
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(snackbarMessage = "Balance topped up by ${PasswordHasher.formatTsh(amountTsh)}")
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    fun openLetterWorkspace() {
+        _uiState.update { it.copy(isInLetterWorkspace = true, isInStudio = false) }
+    }
+
+    fun returnToDashboard() {
+        _uiState.update {
+            it.copy(
+                isInLetterWorkspace = false,
+                isInStudio = false,
+                isEditing = false,
+                showArchiveSheet = false
+            )
         }
     }
 
@@ -475,26 +650,51 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun restoreSavedPackage(pkg: GeneratedLetterPackage) {
-        _uiState.update {
-            it.copy(
+        val repairedApp = if (LetterParser.isBodyMissingOrPlaceholder(pkg.applicationLetter) && pkg.originalApplicationLetter.isNotBlank() && !LetterParser.isBodyMissingOrPlaceholder(pkg.originalApplicationLetter)) {
+            pkg.originalApplicationLetter
+        } else {
+            LetterParser.ensureCompleteSections(
+                rawLetter = pkg.applicationLetter,
                 personalInfo = pkg.personalInfo,
                 professionalInfo = pkg.professionalInfo,
                 jobInfo = pkg.jobInfo,
-                targetCountry = pkg.targetCountry,
-                targetLanguage = pkg.targetLanguage,
-                currentPackage = pkg,
+                regionalStandard = pkg.regionalStandard,
+                targetLanguage = pkg.targetLanguage
+            )
+        }
+        val repairedCover = LetterParser.ensureCompleteSections(
+            rawLetter = pkg.coverLetter.ifBlank { repairedApp },
+            personalInfo = pkg.personalInfo,
+            professionalInfo = pkg.professionalInfo,
+            jobInfo = pkg.jobInfo,
+            regionalStandard = pkg.regionalStandard,
+            targetLanguage = pkg.targetLanguage
+        )
+        val safePkg = pkg.copy(
+            applicationLetter = repairedApp,
+            coverLetter = repairedCover
+        )
+        _uiState.update {
+            it.copy(
+                personalInfo = safePkg.personalInfo,
+                professionalInfo = safePkg.professionalInfo,
+                jobInfo = safePkg.jobInfo,
+                targetCountry = safePkg.targetCountry,
+                targetLanguage = safePkg.targetLanguage,
+                currentPackage = safePkg,
+                isInLetterWorkspace = true,
                 isInStudio = true,
                 activeTab = StudioTab.APPLICATION,
                 isEditing = false,
-                editedApplicationText = pkg.applicationLetter,
-                editedCoverText = pkg.coverLetter,
+                editedApplicationText = safePkg.applicationLetter,
+                editedCoverText = safePkg.coverLetter,
                 editableFields = LetterParser.extractEditableFields(
-                    pkg.applicationLetter,
-                    pkg.regionalStandard,
-                    pkg.jobInfo
+                    safePkg.applicationLetter,
+                    safePkg.regionalStandard,
+                    safePkg.jobInfo
                 ),
                 showArchiveSheet = false,
-                snackbarMessage = "Loaded ${pkg.jobInfo.companyName} application"
+                snackbarMessage = "Loaded ${safePkg.jobInfo.companyName} application"
             )
         }
     }

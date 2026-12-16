@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -46,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -73,6 +73,8 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.ui.components.SavedLettersSheet
+import com.example.ui.screens.AccountDashboardScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.StudioWorkspaceScreen
 import com.example.ui.screens.WizardScreen
 import com.example.ui.theme.LetterHubTheme
@@ -152,11 +154,17 @@ fun LetterHubAppRoot(
         }
     }
 
-    BackHandler(enabled = state.showArchiveSheet || state.isInStudio || state.activeStep > 0) {
+    val signedInAccount = state.currentAccount
+    val isAuthenticated = signedInAccount != null
+
+    BackHandler(
+        enabled = isAuthenticated && (state.showArchiveSheet || state.isInLetterWorkspace)
+    ) {
         when {
             state.showArchiveSheet -> viewModel.setArchiveSheetVisible(false)
             state.isInStudio -> viewModel.returnToWizardFromStudio()
-            state.activeStep > 0 -> viewModel.previousStep()
+            state.isInLetterWorkspace && state.activeStep > 0 -> viewModel.previousStep()
+            state.isInLetterWorkspace -> viewModel.returnToDashboard()
         }
     }
 
@@ -167,169 +175,267 @@ fun LetterHubAppRoot(
             contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                Column {
-                    TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    navigationIcon = {
-                        if (state.isInStudio) {
-                            IconButton(
-                                onClick = { viewModel.returnToWizardFromStudio() },
-                                modifier = Modifier.testTag("nav_back_to_wizard")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to form"
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 12.dp)
-                                    .size(34.dp)
-                                    .background(RoyalBlue, RoundedCornerShape(9.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "L",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = stringResource(R.string.brand_subtitle),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    actions = {
-                        OutlinedButton(
-                            onClick = { viewModel.setArchiveSheetVisible(true) },
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .testTag("btn_open_archive")
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (savedLetters.isNotEmpty()) {
-                                        Badge { Text("${savedLetters.size}") }
+                if (signedInAccount != null) {
+                    Column {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            navigationIcon = {
+                                if (state.isInLetterWorkspace) {
+                                    IconButton(
+                                        onClick = {
+                                            if (state.isInStudio) {
+                                                viewModel.returnToWizardFromStudio()
+                                            } else {
+                                                viewModel.returnToDashboard()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag(
+                                            if (state.isInStudio) "nav_back_to_wizard" else "nav_back_to_dashboard"
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = if (state.isInStudio) {
+                                                "Back to form"
+                                            } else {
+                                                "Back to dashboard"
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(start = 12.dp)
+                                            .size(34.dp)
+                                            .background(RoyalBlue, RoundedCornerShape(9.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "L",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = "Saved Letters",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = if (state.isInLetterWorkspace) {
+                                            stringResource(R.string.brand_subtitle)
+                                        } else {
+                                            "Account Dashboard"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            actions = {
+                                if (state.isInLetterWorkspace) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.setArchiveSheetVisible(true) },
+                                        modifier = Modifier
+                                            .padding(end = 12.dp)
+                                            .testTag("btn_open_archive")
+                                    ) {
+                                        BadgedBox(
+                                            badge = {
+                                                if (savedLetters.isNotEmpty()) {
+                                                    Badge { Text("${savedLetters.size}") }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.History,
+                                                contentDescription = "Saved Letters",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.saved_letters),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { viewModel.setArchiveSheetVisible(true) },
+                                        modifier = Modifier.testTag("btn_open_archive")
+                                    ) {
+                                        BadgedBox(
+                                            badge = {
+                                                if (savedLetters.isNotEmpty()) {
+                                                    Badge { Text("${savedLetters.size}") }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.History,
+                                                contentDescription = "Saved Letters"
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.logoutAccount() },
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .testTag("btn_logout")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = stringResource(R.string.dashboard_sign_out)
+                                        )
+                                    }
+                                }
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.saved_letters),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
         ) { innerPadding ->
-            val currentPkg = state.currentPackage
-            if (state.isInStudio && currentPkg != null) {
-                StudioWorkspaceScreen(
-                    state = state,
-                    pkg = currentPkg,
-                    viewModel = viewModel,
-                    onSavePdfClick = { text, isApp ->
-                        pendingPdfPayload = PendingPdfSavePayload(
-                            letterText = text,
-                            personalInfo = state.personalInfo,
-                            professionalInfo = state.professionalInfo,
-                            regionalStandard = currentPkg.regionalStandard,
-                            layoutConfig = state.layoutConfig
+            when {
+                state.isAuthLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+
+                signedInAccount == null -> {
+                    AuthScreen(
+                        isAuthBusy = state.isAuthBusy,
+                        authError = state.authError,
+                        onClearError = { viewModel.clearAuthError() },
+                        onLogin = { mobile, password ->
+                            viewModel.loginAccount(mobile, password)
+                        },
+                        onRegister = { fullName, mobile, password, confirmPassword ->
+                            viewModel.registerAccount(fullName, mobile, password, confirmPassword)
+                        },
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
+                }
+
+                !state.isInLetterWorkspace -> {
+                    AccountDashboardScreen(
+                        account = signedInAccount,
+                        savedLettersCount = savedLetters.size,
+                        transactions = state.walletTransactions,
+                        onTopUpBalance = { amount, onResult ->
+                            viewModel.topUpBalance(amount, onResult)
+                        },
+                        onCreateLetterClick = { viewModel.openLetterWorkspace() },
+                        onOpenSavedLettersClick = { viewModel.setArchiveSheetVisible(true) },
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
+                }
+
+                else -> {
+                    val currentPkg = state.currentPackage
+                    if (state.isInStudio && currentPkg != null) {
+                        StudioWorkspaceScreen(
+                            state = state,
+                            pkg = currentPkg,
+                            viewModel = viewModel,
+                            onSavePdfClick = { text, isApp ->
+                                pendingPdfPayload = PendingPdfSavePayload(
+                                    letterText = text,
+                                    personalInfo = state.personalInfo,
+                                    professionalInfo = state.professionalInfo,
+                                    regionalStandard = currentPkg.regionalStandard,
+                                    layoutConfig = state.layoutConfig
+                                )
+                                val filename = PdfLetterExporter.buildSuggestedFilename(
+                                    fullName = state.personalInfo.fullName,
+                                    isApplicationLetter = isApp
+                                )
+                                pdfCreateDocumentLauncher.launch(filename)
+                            },
+                            onSharePdfClick = { text, isApp ->
+                                val filename = PdfLetterExporter.buildSuggestedFilename(
+                                    fullName = state.personalInfo.fullName,
+                                    isApplicationLetter = isApp
+                                )
+                                val shareUri = PdfLetterExporter.createShareablePdfUri(
+                                    context = context,
+                                    fileName = filename,
+                                    personalInfo = state.personalInfo,
+                                    professionalInfo = state.professionalInfo,
+                                    letterText = text,
+                                    standard = currentPkg.regionalStandard,
+                                    layoutConfig = state.layoutConfig,
+                                    jobInfo = currentPkg.jobInfo
+                                )
+                                if (shareUri != null) {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/pdf"
+                                        putExtra(Intent.EXTRA_STREAM, shareUri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "${currentPkg.jobInfo.jobTitle} - ${state.personalInfo.fullName}")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Letter PDF"))
+                                } else {
+                                    viewModel.showMessage("Could not prepare PDF for sharing")
+                                }
+                            },
+                            onPrintClick = { text, docTitle ->
+                                PdfLetterExporter.printLetter(
+                                    context = context,
+                                    documentTitle = docTitle,
+                                    personalInfo = state.personalInfo,
+                                    professionalInfo = state.professionalInfo,
+                                    letterText = text,
+                                    standard = currentPkg.regionalStandard,
+                                    layoutConfig = state.layoutConfig,
+                                    jobInfo = currentPkg.jobInfo
+                                )
+                            },
+                            onCopyTextClick = { plainText ->
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Job Letter", plainText))
+                                viewModel.showMessage("Letter text copied to clipboard")
+                            },
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
                         )
-                        val filename = PdfLetterExporter.buildSuggestedFilename(
-                            fullName = state.personalInfo.fullName,
-                            isApplicationLetter = isApp
+                    } else {
+                        WizardScreen(
+                            state = state,
+                            viewModel = viewModel,
+                            onPickSignatureImage = {
+                                signaturePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
                         )
-                        pdfCreateDocumentLauncher.launch(filename)
-                    },
-                    onSharePdfClick = { text, isApp ->
-                        val filename = PdfLetterExporter.buildSuggestedFilename(
-                            fullName = state.personalInfo.fullName,
-                            isApplicationLetter = isApp
-                        )
-                        val shareUri = PdfLetterExporter.createShareablePdfUri(
-                            context = context,
-                            fileName = filename,
-                            personalInfo = state.personalInfo,
-                            professionalInfo = state.professionalInfo,
-                            letterText = text,
-                            standard = currentPkg.regionalStandard,
-                            layoutConfig = state.layoutConfig,
-                            jobInfo = currentPkg.jobInfo
-                        )
-                        if (shareUri != null) {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(Intent.EXTRA_STREAM, shareUri)
-                                putExtra(Intent.EXTRA_SUBJECT, "${currentPkg.jobInfo.jobTitle} - ${state.personalInfo.fullName}")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Letter PDF"))
-                        } else {
-                            viewModel.showMessage("Could not prepare PDF for sharing")
-                        }
-                    },
-                    onPrintClick = { text, docTitle ->
-                        PdfLetterExporter.printLetter(
-                            context = context,
-                            documentTitle = docTitle,
-                            personalInfo = state.personalInfo,
-                            professionalInfo = state.professionalInfo,
-                            letterText = text,
-                            standard = currentPkg.regionalStandard,
-                            layoutConfig = state.layoutConfig,
-                            jobInfo = currentPkg.jobInfo
-                        )
-                    },
-                    onCopyTextClick = { plainText ->
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Job Letter", plainText))
-                        viewModel.showMessage("Letter text copied to clipboard")
-                    },
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding)
-                )
-            } else {
-                WizardScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onPickSignatureImage = {
-                        signaturePickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding)
-                )
+                    }
+                }
             }
         }
 
-        if (state.showArchiveSheet) {
+        if (state.showArchiveSheet && isAuthenticated) {
             SavedLettersSheet(
                 letters = savedLetters,
                 searchQuery = state.archiveSearchQuery,
@@ -340,14 +446,14 @@ fun LetterHubAppRoot(
             )
         }
 
-        if (state.isGenerating) {
+        if (state.isGenerating && isAuthenticated) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.65f)),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
+                androidx.compose.material3.Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -368,7 +474,7 @@ fun LetterHubAppRoot(
                             text = "Preparing Your Letters",
                             style = MaterialTheme.typography.titleLarge
                         )
-                        Surface(
+                        androidx.compose.material3.Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()

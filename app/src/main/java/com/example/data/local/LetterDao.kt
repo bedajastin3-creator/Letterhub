@@ -22,4 +22,28 @@ interface LetterDao {
 
     @Query("DELETE FROM letter_records WHERE id = :id")
     suspend fun deleteLetterById(id: String)
+
+    @Query("SELECT * FROM user_accounts WHERE isLoggedIn = 1 LIMIT 1")
+    fun observeLoggedInAccount(): Flow<UserAccountEntity?>
+
+    @Query("SELECT * FROM user_accounts WHERE mobileNumber = :mobile LIMIT 1")
+    suspend fun findAccountByMobile(mobile: String): UserAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAccount(account: UserAccountEntity)
+
+    @Query("UPDATE user_accounts SET isLoggedIn = 0")
+    suspend fun clearAllSessions()
+
+    @Query("UPDATE user_accounts SET isLoggedIn = 1 WHERE mobileNumber = :mobile")
+    suspend fun markAccountLoggedIn(mobile: String)
+
+    @Query("UPDATE user_accounts SET balanceTsh = balanceTsh + :amountTsh WHERE mobileNumber = :mobile")
+    suspend fun addBalanceTsh(mobile: String, amountTsh: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWalletTransaction(tx: WalletTransactionEntity)
+
+    @Query("SELECT * FROM wallet_transactions WHERE mobileNumber = :mobile ORDER BY createdAtMillis DESC LIMIT 20")
+    fun observeWalletTransactions(mobile: String): Flow<List<WalletTransactionEntity>>
 }

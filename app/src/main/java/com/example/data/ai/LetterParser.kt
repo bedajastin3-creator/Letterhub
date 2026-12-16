@@ -1,11 +1,13 @@
 package com.example.data.ai
 
 import com.example.model.EditableLetterFields
+import com.example.model.ExperienceMatchType
 import com.example.model.JobInfo
 import com.example.model.ParsedLetter
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
+import com.example.model.TargetLanguage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +37,9 @@ object LetterParser {
     private val closingKeywords = listOf(
         "SINCERELY", "FAITHFULLY", "KIND REGARDS", "BEST REGARDS", "WAKO", "ASANTE", "WAKO KATIKA", "WAKO MWAMINIFU"
     )
+
+    private val sectionMarkerRegex = Regex("<!--\\s*SECTION_([A-Z_]+)\\s*-->", RegexOption.IGNORE_CASE)
+    private val placeholderBodyRegex = Regex("\\[(?:WRITE BODY HERE|ANDIKA MWILI WA BARUA HAPA)\\]", RegexOption.IGNORE_CASE)
 
     private val sectionTags = listOf(
         "applicant" to "<!-- SECTION_APPLICANT -->",
@@ -258,49 +263,174 @@ object LetterParser {
         return if (filtered.isNotEmpty()) filtered else rawLines
     }
 
+    fun isBodyMissingOrPlaceholder(rawLetter: String): Boolean {
+        if (rawLetter.isBlank()) return true
+        val parsed = parse(rawLetter)
+        val bodyText = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter).trim()
+        if (bodyText.isBlank()) return true
+        if (placeholderBodyRegex.containsMatchIn(bodyText)) return true
+        return countWords(bodyText) < 10
+    }
+
+    fun buildFallbackBody(
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        jobInfo: JobInfo,
+        targetLanguage: TargetLanguage
+    ): String {
+        val role = jobInfo.jobTitle.trim().ifBlank { "the advertised position" }
+        val company = jobInfo.companyName.trim().ifBlank { "your organization" }
+        val education = listOf(
+            professionalInfo.fieldOfStudy.trim().ifBlank { professionalInfo.highestEducation.trim() },
+            professionalInfo.university.trim().takeIf { it.isNotBlank() }?.let { "from $it" }.orEmpty()
+        ).filter { it.isNotBlank() }.joinToString(" ")
+        val skills = professionalInfo.keySkills.trim()
+
+        if (targetLanguage == TargetLanguage.SWAHILI) {
+            val eduClause = if (education.isNotBlank()) "Nina elimu ya $education" else "Nina sifa zinazokidhi mahitaji ya nafasi hii"
+            val expClause = when (jobInfo.experienceType) {
+                ExperienceMatchType.YES ->
+                    "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} katika nafasi ya $role ndani ya ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimejenga uwezo imara wa utendaji."
+                ExperienceMatchType.RELATED ->
+                    "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} kama ${jobInfo.relatedPosition.ifBlank { "mtumishi" }} katika ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimepata ujuzi unaoendana moja kwa moja na majukumu haya."
+                ExperienceMatchType.NO ->
+                    "Niko tayari kujifunza kwa haraka na kutumia maarifa yangu ya kitaaluma kuchangia mafanikio ya taasisi yenu."
+            }
+            val skillsClause = if (skills.isNotBlank()) " Ujuzi wangu unajumuisha $skills." else ""
+            return listOf(
+                "Tafadhali rejea somo tajwa la barua hapo juu. Ninayo furaha kuwasilisha maombi yangu ya nafasi ya $role katika $company.",
+                "$eduClause.$skillsClause $expClause",
+                "Nitaweza kuchangia kwa uadilifu na bidii katika kufikia malengo ya $company, na nimeambatanisha vivuli vya vyeti vyangu na wasifu (CV) kwa uthibitisho. Ninatarajia kupata fursa ya usaili."
+            ).joinToString("\n\n")
+        }
+
+        val eduSentence = if (education.isNotBlank()) {
+            "I hold $education, equipping me with strong theoretical and practical foundations for this role."
+        } else {
+            "My academic background and professional training align closely with the duties of this position."
+        }
+        val expSentence = when (jobInfo.experienceType) {
+            ExperienceMatchType.YES ->
+                "With ${jobInfo.experienceYears.coerceAtLeast(1)} year(s) of hands-on experience as a $role at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have developed dependable execution and strong teamwork."
+            ExperienceMatchType.RELATED ->
+                "Through ${jobInfo.experienceYears.coerceAtLeast(1)} year(s) of related experience as a ${jobInfo.relatedPosition.ifBlank { "specialist" }} at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have built transferable skills well suited to $company."
+            ExperienceMatchType.NO ->
+                "I bring strong dedication, integrity, and readiness to apply my academic preparation effectively within $company."
+        }
+        val skillsSentence = if (skills.isNotBlank()) " Key competencies I bring include $skills." else ""
+        return listOf(
+            "I am writing to apply for the position of $role at $company. $eduSentence",
+            "$expSentence$skillsSentence I am committed to maintaining high standards, supporting team objectives, and delivering accurate work.",
+            "I have attached my curriculum vitae and academic certificates for your review. Thank you for considering my application, and I welcome the opportunity to discuss how I can contribute to $company."
+        ).joinToString("\n\n")
+    }
+
+    fun ensureCompleteSections(
+        rawLetter: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        jobInfo: JobInfo,
+        regionalStandard: RegionalStandard,
+        targetLanguage: TargetLanguage
+    ): String {
+        val parsed = parse(rawLetter)
+        val isSwahili = targetLanguage == TargetLanguage.SWAHILI ||
+            parsed.subject.trim().startsWith("YAH", ignoreCase = true) ||
+            parsed.closing.contains("Wako", ignoreCase = true)
+
+        val applicant = parsed.applicant.ifBlank {
+            buildList {
+                if (personalInfo.fullName.isNotBlank()) add(personalInfo.fullName.trim())
+                addAll(formatCandidateAddressLines(personalInfo.address))
+            }.joinToString("\n")
+        }
+        val date = fallbackFormattedDate(parsed.date)
+        val employer = parsed.employer.ifBlank {
+            formatEmployerLines("", jobInfo.companyName, jobInfo.companyAddress).joinToString("\n")
+        }
+        val subject = if (parsed.subject.isNotBlank()) {
+            formatSubjectHeading(parsed.subject, jobInfo.jobTitle)
+        } else if (isSwahili) {
+            "YAH: MAOMBI YA NAFASI YA ${jobInfo.jobTitle.trim().ifBlank { "KAZI" }.uppercase()}"
+        } else {
+            formatSubjectHeading("", jobInfo.jobTitle)
+        }
+        val cleanedRawBody = placeholderBodyRegex.replace(stripMarkdownAndHtml(parsed.body), "").trim()
+        val body = if (cleanedRawBody.isBlank() || countWords(cleanedRawBody) < 10) {
+            buildFallbackBody(personalInfo, professionalInfo, jobInfo, targetLanguage)
+        } else {
+            cleanedRawBody
+        }
+        val closing = parsed.closing.ifBlank {
+            if (isSwahili) "Wako mwaminifu," else "Yours sincerely,"
+        }
+        val salutation = if (isSwahili) {
+            parsed.salutation
+        } else {
+            resolveSalutation(
+                rawSalutation = parsed.salutation,
+                regionalStandard = regionalStandard,
+                companyName = jobInfo.companyName,
+                jobTitle = jobInfo.jobTitle,
+                subject = subject,
+                closing = closing,
+                body = body
+            )
+        }
+        val signature = parsed.signature.ifBlank { personalInfo.fullName.trim() }
+
+        return buildMarkedLetter(
+            ParsedLetter(
+                applicant = applicant,
+                date = date,
+                employer = employer,
+                subject = subject,
+                salutation = salutation,
+                body = body,
+                closing = closing,
+                signature = signature,
+                isParsed = true
+            )
+        )
+    }
+
     fun parse(text: String): ParsedLetter {
         if (text.isBlank()) return ParsedLetter(body = text, isParsed = false)
 
-        val hasMarkers = text.contains("<!-- SECTION_APPLICANT -->") || text.contains("<!-- SECTION_BODY -->")
-        if (!hasMarkers) {
+        val matches = sectionMarkerRegex.findAll(text).toList()
+        if (matches.isEmpty()) {
             return parseUncommented(text)
         }
 
         val extracted = mutableMapOf<String, String>()
-        var isParsed = false
-
-        for (i in sectionTags.indices) {
-            val (key, tag) = sectionTags[i]
-            val startIndex = text.indexOf(tag)
-            if (startIndex != -1) {
-                var nextIndex = -1
-                for (j in (i + 1) until sectionTags.size) {
-                    val nextTagIdx = text.indexOf(sectionTags[j].second)
-                    if (nextTagIdx != -1 && (nextIndex == -1 || nextTagIdx < nextIndex)) {
-                        nextIndex = nextTagIdx
-                    }
-                }
-                val contentStart = startIndex + tag.length
-                val raw = if (nextIndex != -1) {
-                    text.substring(contentStart, nextIndex)
-                } else {
-                    text.substring(contentStart)
-                }
-                extracted[key] = raw.trim()
-                isParsed = true
+        for (idx in matches.indices) {
+            val match = matches[idx]
+            val key = match.groupValues[1].lowercase()
+            val contentStart = match.range.last + 1
+            val contentEnd = if (idx + 1 < matches.size) matches[idx + 1].range.first else text.length
+            if (contentStart <= contentEnd) {
+                extracted[key] = text.substring(contentStart, contentEnd).trim()
             }
+        }
+
+        val rawBody = extracted["body"].orEmpty()
+        val cleanedBody = placeholderBodyRegex.replace(rawBody, "").trim()
+        val fallbackUncommented = if (cleanedBody.isBlank() && !extracted.containsKey("body")) {
+            parseUncommented(stripComments(text))
+        } else {
+            null
         }
 
         return ParsedLetter(
             applicant = extracted["applicant"].orEmpty(),
-            date = extracted["date"].orEmpty(),
-            employer = extracted["employer"].orEmpty(),
-            subject = extracted["subject"].orEmpty(),
-            salutation = extracted["salutation"].orEmpty(),
-            body = extracted["body"] ?: text,
-            closing = extracted["closing"].orEmpty(),
-            signature = extracted["signature"].orEmpty(),
-            isParsed = isParsed
+            date = extracted["date"].orEmpty().ifBlank { fallbackUncommented?.date.orEmpty() },
+            employer = extracted["employer"].orEmpty().ifBlank { fallbackUncommented?.employer.orEmpty() },
+            subject = extracted["subject"].orEmpty().ifBlank { fallbackUncommented?.subject.orEmpty() },
+            salutation = extracted["salutation"].orEmpty().ifBlank { fallbackUncommented?.salutation.orEmpty() },
+            body = cleanedBody.ifBlank { fallbackUncommented?.body.orEmpty() },
+            closing = extracted["closing"].orEmpty().ifBlank { fallbackUncommented?.closing.orEmpty() },
+            signature = extracted["signature"].orEmpty().ifBlank { fallbackUncommented?.signature.orEmpty() },
+            isParsed = true
         )
     }
 
@@ -449,10 +579,19 @@ object LetterParser {
         val rawBody = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter)
         val rawClosing = stripMarkdownAndHtml(parsed.closing)
         val rawSubject = stripMarkdownAndHtml(parsed.subject)
+        val isSwahili = rawSubject.startsWith("YAH", ignoreCase = true) ||
+            rawClosing.contains("Wako", ignoreCase = true) ||
+            rawBody.startsWith("Tafadhali rejea", ignoreCase = true)
         val formattedSubject = if (rawSubject.isNotBlank()) {
             formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+        } else if (jobInfo.jobTitle.isNotBlank()) {
+            if (isSwahili) "YAH: MAOMBI YA NAFASI YA ${jobInfo.jobTitle.trim().uppercase()}"
+            else formatSubjectHeading("", jobInfo.jobTitle)
         } else {
             ""
+        }
+        val safeClosing = rawClosing.ifBlank {
+            if (isSwahili) "Wako mwaminifu," else "Yours sincerely,"
         }
         val resolvedSalutation = resolveSalutation(
             rawSalutation = parsed.salutation,
@@ -460,7 +599,7 @@ object LetterParser {
             companyName = jobInfo.companyName,
             jobTitle = jobInfo.jobTitle,
             subject = formattedSubject,
-            closing = rawClosing,
+            closing = safeClosing,
             body = rawBody
         )
         return EditableLetterFields(
@@ -468,7 +607,7 @@ object LetterParser {
             salutation = resolvedSalutation,
             subject = formattedSubject,
             body = rawBody,
-            closing = rawClosing
+            closing = safeClosing
         )
     }
 
@@ -522,9 +661,32 @@ object LetterParser {
             fallbackCompanyAddress = jobInfo.companyAddress
         )
         val rawSubject = stripMarkdownAndHtml(parsed.subject)
-        val cleanSubject = if (rawSubject.isNotBlank()) formatSubjectHeading(rawSubject, jobInfo.jobTitle) else ""
-        val cleanBody = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter)
-        val cleanClosing = stripMarkdownAndHtml(parsed.closing)
+        val rawBody = stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetter)
+        val rawClosing = stripMarkdownAndHtml(parsed.closing)
+        val isSwahili = rawSubject.startsWith("YAH", ignoreCase = true) ||
+            rawClosing.contains("Wako", ignoreCase = true) ||
+            rawBody.startsWith("Tafadhali rejea", ignoreCase = true)
+        val cleanSubject = if (rawSubject.isNotBlank()) {
+            formatSubjectHeading(rawSubject, jobInfo.jobTitle)
+        } else if (jobInfo.jobTitle.isNotBlank()) {
+            if (isSwahili) "YAH: MAOMBI YA NAFASI YA ${jobInfo.jobTitle.trim().uppercase()}"
+            else formatSubjectHeading("", jobInfo.jobTitle)
+        } else {
+            ""
+        }
+        val cleanBody = if (rawBody.isBlank()) {
+            buildFallbackBody(
+                personalInfo = personalInfo,
+                professionalInfo = professionalInfo,
+                jobInfo = jobInfo,
+                targetLanguage = if (isSwahili) TargetLanguage.SWAHILI else TargetLanguage.ENGLISH
+            )
+        } else {
+            rawBody
+        }
+        val cleanClosing = rawClosing.ifBlank {
+            if (isSwahili) "Wako mwaminifu," else "Yours sincerely,"
+        }
         val cleanSalutation = resolveSalutation(
             rawSalutation = parsed.salutation,
             regionalStandard = regionalStandard,
