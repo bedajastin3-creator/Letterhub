@@ -49,7 +49,9 @@ class LocalLetterRepository(private val dao: LetterDao) {
                 mobileNumber = it.mobileNumber,
                 fullName = it.fullName,
                 balanceTsh = it.balanceTsh,
-                createdAtMillis = it.createdAtMillis
+                createdAtMillis = it.createdAtMillis,
+                remoteUserId = it.remoteUserId,
+                authToken = it.authToken
             )
         }
     }
@@ -132,6 +134,42 @@ class LocalLetterRepository(private val dao: LetterDao) {
                 balanceTsh = existing.balanceTsh,
                 createdAtMillis = existing.createdAtMillis
             )
+        )
+    }
+
+    suspend fun saveAuthenticatedSession(
+        userId: String,
+        fullName: String,
+        mobileNumber: String,
+        serverBalanceTsh: Long?,
+        authToken: String
+    ): UserAccount {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        val existing = dao.findAccountByMobile(cleanMobile)
+        val resolvedName = fullName.trim().ifBlank { existing?.fullName.orEmpty() }.ifBlank { cleanMobile }
+        val resolvedBalance = serverBalanceTsh ?: existing?.balanceTsh ?: 0L
+        val createdAt = existing?.createdAtMillis ?: System.currentTimeMillis()
+
+        dao.clearAllSessions()
+        val entity = UserAccountEntity(
+            mobileNumber = cleanMobile,
+            fullName = resolvedName,
+            passwordSalt = "",
+            passwordHash = "",
+            balanceTsh = resolvedBalance,
+            isLoggedIn = true,
+            createdAtMillis = createdAt,
+            remoteUserId = userId.trim(),
+            authToken = authToken.trim()
+        )
+        dao.upsertAccount(entity)
+        return UserAccount(
+            mobileNumber = entity.mobileNumber,
+            fullName = entity.fullName,
+            balanceTsh = entity.balanceTsh,
+            createdAtMillis = entity.createdAtMillis,
+            remoteUserId = entity.remoteUserId,
+            authToken = entity.authToken
         )
     }
 

@@ -32,6 +32,9 @@ interface LetterDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAccount(account: UserAccountEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAccount(account: UserAccountEntity)
+
     @Query("UPDATE user_accounts SET isLoggedIn = 0")
     suspend fun clearAllSessions()
 

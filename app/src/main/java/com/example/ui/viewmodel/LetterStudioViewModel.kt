@@ -187,14 +187,42 @@ class LetterStudioViewModel @JvmOverloads constructor(
         password: String,
         confirmPassword: String
     ) {
-        if (password != confirmPassword) {
-            _uiState.update { it.copy(authError = "Passwords do not match.") }
-            return
+        val cleanName = fullName.trim()
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        when {
+            cleanName.length < 2 -> {
+                _uiState.update { it.copy(authError = "Please enter your full name.") }
+                return
+            }
+            !PasswordHasher.isValidMobileNumber(cleanMobile) -> {
+                _uiState.update { it.copy(authError = "Enter a valid mobile number (e.g. 0712345678).") }
+                return
+            }
+            password.length < 6 -> {
+                _uiState.update { it.copy(authError = "Password must be at least 6 characters.") }
+                return
+            }
+            password != confirmPassword -> {
+                _uiState.update { it.copy(authError = "Passwords do not match.") }
+                return
+            }
         }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isAuthBusy = true, authError = null) }
-            val result = repository.registerAccount(fullName, mobileNumber, password)
-            result.onSuccess { account ->
+            try {
+                val remote = liveBackend.registerUser(
+                    fullName = cleanName,
+                    mobileNumber = cleanMobile,
+                    password = password
+                )
+                val account = repository.saveAuthenticatedSession(
+                    userId = remote.userId,
+                    fullName = remote.fullName.ifBlank { cleanName },
+                    mobileNumber = remote.mobileNumber.ifBlank { cleanMobile },
+                    serverBalanceTsh = remote.balanceTsh,
+                    authToken = remote.authToken
+                )
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
@@ -209,11 +237,14 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         snackbarMessage = "Account created. Welcome, ${account.fullName}"
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Remote registration failed", e)
                 _uiState.update {
                     it.copy(
                         isAuthBusy = false,
-                        authError = err.message ?: "Unable to create account."
+                        authError = e.localizedMessage ?: "Unable to create account. Check your internet connection."
                     )
                 }
             }
@@ -221,10 +252,37 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun loginAccount(mobileNumber: String, password: String) {
+        val raw = mobileNumber.trim()
+        val cleanIdentifier = if (raw.contains("@")) {
+            raw
+        } else {
+            PasswordHasher.normalizeMobileNumber(raw)
+        }
+        when {
+            cleanIdentifier.isBlank() -> {
+                _uiState.update { it.copy(authError = "Enter your mobile number.") }
+                return
+            }
+            password.isBlank() -> {
+                _uiState.update { it.copy(authError = "Enter your password.") }
+                return
+            }
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isAuthBusy = true, authError = null) }
-            val result = repository.loginAccount(mobileNumber, password)
-            result.onSuccess { account ->
+            try {
+                val remote = liveBackend.loginUser(
+                    mobileNumber = cleanIdentifier,
+                    password = password
+                )
+                val account = repository.saveAuthenticatedSession(
+                    userId = remote.userId,
+                    fullName = remote.fullName,
+                    mobileNumber = remote.mobileNumber.ifBlank { cleanIdentifier },
+                    serverBalanceTsh = remote.balanceTsh,
+                    authToken = remote.authToken
+                )
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
@@ -239,11 +297,14 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         snackbarMessage = "Welcome back, ${account.fullName}"
                     )
                 }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Remote login failed", e)
                 _uiState.update {
                     it.copy(
                         isAuthBusy = false,
-                        authError = err.message ?: "Sign in failed."
+                        authError = e.localizedMessage ?: "Sign in failed. Check your credentials and internet connection."
                     )
                 }
             }

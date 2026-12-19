@@ -19,7 +19,6 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
-import org.json.JSONObject
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.ByteArrayOutputStream
@@ -32,6 +31,14 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "LiveBackendRepository"
 const val JOBSREPORT_BASE_URL = "https://coverletter.jobsreport.online/"
+
+data class RemoteAuthResult(
+    val userId: String = "",
+    val fullName: String = "",
+    val mobileNumber: String = "",
+    val balanceTsh: Long? = null,
+    val authToken: String = ""
+)
 
 class LiveBackendRepository(
     baseUrl: String = JOBSREPORT_BASE_URL
@@ -60,6 +67,156 @@ class LiveBackendRepository(
         .addConverterFactory(MoshiConverterFactory.create(moshi))
         .build()
         .create(JobsReportApiService::class.java)
+
+    suspend fun loginUser(mobileNumber: String, password: String): RemoteAuthResult {
+        val response = api.loginUser(
+            LoginRequest(
+                identifier = mobileNumber.trim(),
+                password = password
+            )
+        )
+        val rawSuccess = if (response.isSuccessful) response.body()?.string() else null
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Sign in failed (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseAuthSuccessBody(
+            rawBody = rawSuccess,
+            fallbackName = "",
+            fallbackMobile = mobileNumber.trim()
+        )
+    }
+
+    suspend fun registerUser(
+        fullName: String,
+        mobileNumber: String,
+        password: String
+    ): RemoteAuthResult {
+        val response = api.registerUser(
+            RegisterRequest(
+                name = fullName.trim(),
+                phone = mobileNumber.trim(),
+                password = password
+            )
+        )
+        val rawSuccess = if (response.isSuccessful) response.body()?.string() else null
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Registration failed (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseAuthSuccessBody(
+            rawBody = rawSuccess,
+            fallbackName = fullName.trim(),
+            fallbackMobile = mobileNumber.trim()
+        )
+    }
+
+    internal fun parseAuthSuccessBody(
+        rawBody: String?,
+        fallbackName: String,
+        fallbackMobile: String
+    ): RemoteAuthResult {
+        if (rawBody.isNullOrBlank()) {
+            return RemoteAuthResult(
+                fullName = fallbackName,
+                mobileNumber = fallbackMobile
+            )
+        }
+        val root = runCatching {
+            moshi.adapter(RemoteAuthResponseDto::class.java).fromJson(rawBody)
+        }.getOrNull() ?: return RemoteAuthResult(fullName = fallbackName, mobileNumber = fallbackMobile)
+
+        if (root.success == false || !root.error.isNullOrBlank()) {
+            val err = firstNonBlank(root.error, root.message, root.detail)
+            if (err.isNotBlank()) {
+                throw IllegalStateException(err)
+            }
+        }
+
+        val dataObj = root.data
+        val userObj = root.user ?: dataObj?.user
+        val walletObj = root.wallet ?: userObj?.wallet ?: dataObj?.wallet
+
+        val token = firstNonBlank(
+            root.token,
+            root.accessToken,
+            root.access_token,
+            root.jwt,
+            dataObj?.token,
+            dataObj?.accessToken,
+            dataObj?.access_token
+        )
+
+        val userId = firstNonBlank(
+            userObj?.id,
+            userObj?._id,
+            userObj?.userId,
+            userObj?.user_id,
+            dataObj?.id,
+            dataObj?._id,
+            dataObj?.userId,
+            root.userId
+        )
+
+        val resolvedName = firstNonBlank(
+            userObj?.name,
+            userObj?.fullName,
+            userObj?.full_name,
+            dataObj?.name,
+            dataObj?.fullName,
+            root.name,
+            fallbackName
+        )
+
+        val resolvedMobile = firstNonBlank(
+            userObj?.phone,
+            userObj?.mobileNumber,
+            userObj?.mobile,
+            userObj?.identifier,
+            dataObj?.phone,
+            dataObj?.mobileNumber,
+            root.phone,
+            fallbackMobile
+        )
+
+        val balance = (
+            userObj?.balanceTsh
+                ?: userObj?.balance_tsh
+                ?: userObj?.balance
+                ?: userObj?.walletBalance
+                ?: userObj?.wallet_balance
+                ?: walletObj?.balanceTsh
+                ?: walletObj?.balance_tsh
+                ?: walletObj?.balance
+                ?: walletObj?.amount
+                ?: dataObj?.balanceTsh
+                ?: dataObj?.balance
+                ?: root.balanceTsh
+                ?: root.balance_tsh
+                ?: root.balance
+                ?: root.walletBalance
+                ?: root.wallet_balance
+            )?.toLong()
+
+        return RemoteAuthResult(
+            userId = userId,
+            fullName = resolvedName.ifBlank { fallbackName },
+            mobileNumber = resolvedMobile.ifBlank { fallbackMobile },
+            balanceTsh = balance,
+            authToken = token
+        )
+    }
+
+    private fun firstNonBlank(vararg candidates: String?): String {
+        for (candidate in candidates) {
+            if (!candidate.isNullOrBlank() && !candidate.equals("null", ignoreCase = true)) {
+                return candidate.trim()
+            }
+        }
+        return ""
+    }
 
     override suspend fun extractJobFromUrl(url: String): JobInfo {
         val response = api.scrapeJobUrl(ScrapeUrlRequest(url = url))
@@ -459,7 +616,8 @@ class LiveBackendRepository(
     private fun parseErrorBody(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         return runCatching {
-            JSONObject(raw).optString("error").takeIf { it.isNotBlank() }
+            val dto = moshi.adapter(RemoteAuthResponseDto::class.java).fromJson(raw)
+            firstNonBlank(dto?.error, dto?.message, dto?.detail).takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 

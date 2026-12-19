@@ -64,11 +64,13 @@ data class LetterRecordEntity(
 data class UserAccountEntity(
     @PrimaryKey val mobileNumber: String,
     val fullName: String,
-    val passwordSalt: String,
-    val passwordHash: String,
+    val passwordSalt: String = "",
+    val passwordHash: String = "",
     val balanceTsh: Long = 0L,
     val isLoggedIn: Boolean = false,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val remoteUserId: String = "",
+    val authToken: String = ""
 )
 
 @Entity(tableName = "wallet_transactions")

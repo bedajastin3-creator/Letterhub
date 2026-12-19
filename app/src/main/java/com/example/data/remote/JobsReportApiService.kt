@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -8,6 +9,12 @@ import retrofit2.http.POST
 import retrofit2.http.Query
 
 interface JobsReportApiService {
+
+    @POST("api/auth/user/login")
+    suspend fun loginUser(@Body request: LoginRequest): Response<ResponseBody>
+
+    @POST("api/auth/user/register")
+    suspend fun registerUser(@Body request: RegisterRequest): Response<ResponseBody>
 
     @GET("api/simulate-jobs")
     suspend fun getCuratedJobs(): SimulateJobsResponse

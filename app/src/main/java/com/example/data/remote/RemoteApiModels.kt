@@ -144,3 +144,86 @@ data class SaveLetterRequest(
     val regionalStandard: String,
     val employerCountry: String
 )
+
+@JsonClass(generateAdapter = true)
+data class LoginRequest(
+    @Json(name = "identifier") val identifier: String,
+    @Json(name = "password") val password: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RegisterRequest(
+    @Json(name = "name") val name: String,
+    @Json(name = "phone") val phone: String,
+    @Json(name = "password") val password: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteWalletDto(
+    val balance: Double? = null,
+    val balanceTsh: Double? = null,
+    val balance_tsh: Double? = null,
+    val amount: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteAuthUserDto(
+    val id: String? = null,
+    val _id: String? = null,
+    val userId: String? = null,
+    val user_id: String? = null,
+    val name: String? = null,
+    val fullName: String? = null,
+    val full_name: String? = null,
+    val phone: String? = null,
+    val mobileNumber: String? = null,
+    val mobile: String? = null,
+    val identifier: String? = null,
+    val balance: Double? = null,
+    val balanceTsh: Double? = null,
+    val balance_tsh: Double? = null,
+    val walletBalance: Double? = null,
+    val wallet_balance: Double? = null,
+    val wallet: RemoteWalletDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteAuthDataDto(
+    val token: String? = null,
+    val accessToken: String? = null,
+    val access_token: String? = null,
+    val user: RemoteAuthUserDto? = null,
+    val wallet: RemoteWalletDto? = null,
+    val id: String? = null,
+    val _id: String? = null,
+    val userId: String? = null,
+    val name: String? = null,
+    val fullName: String? = null,
+    val phone: String? = null,
+    val mobileNumber: String? = null,
+    val balance: Double? = null,
+    val balanceTsh: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteAuthResponseDto(
+    val success: Boolean? = null,
+    val error: String? = null,
+    val message: String? = null,
+    val detail: String? = null,
+    val token: String? = null,
+    val accessToken: String? = null,
+    val access_token: String? = null,
+    val jwt: String? = null,
+    val userId: String? = null,
+    val name: String? = null,
+    val phone: String? = null,
+    val balance: Double? = null,
+    val balanceTsh: Double? = null,
+    val balance_tsh: Double? = null,
+    val walletBalance: Double? = null,
+    val wallet_balance: Double? = null,
+    val user: RemoteAuthUserDto? = null,
+    val wallet: RemoteWalletDto? = null,
+    val data: RemoteAuthDataDto? = null
+)

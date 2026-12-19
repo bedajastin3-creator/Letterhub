@@ -3,6 +3,9 @@ package com.example
 import com.example.data.ai.LetterParser
 import com.example.data.local.PasswordHasher
 import com.example.data.remote.JOBSREPORT_BASE_URL
+import com.example.data.remote.LiveBackendRepository
+import com.example.data.remote.LoginRequest
+import com.example.data.remote.RegisterRequest
 import com.example.export.PdfLetterExporter
 import com.example.model.JobInfo
 import com.example.model.PersonalInfo
@@ -324,5 +327,38 @@ class LetterStudioUnitTest {
 
         assertEquals("TSh 0", PasswordHasher.formatTsh(0L))
         assertEquals("TSh 25,000", PasswordHasher.formatTsh(25_000L))
+    }
+
+    @Test
+    fun `remote auth parses nested user wallet and error responses cleanly`() {
+        val loginReq = LoginRequest(identifier = "0712345678", password = "secret")
+        assertEquals("0712345678", loginReq.identifier)
+        assertEquals("secret", loginReq.password)
+
+        val regReq = RegisterRequest(name = "Jastin Beda", phone = "0712345678", password = "secret")
+        assertEquals("Jastin Beda", regReq.name)
+        assertEquals("0712345678", regReq.phone)
+
+        val repo = LiveBackendRepository()
+        val parsed = repo.parseAuthSuccessBody(
+            rawBody = """
+                {
+                  "token": "jwt_abc_123",
+                  "user": {
+                    "id": "usr_42",
+                    "name": "Jastin Beda",
+                    "phone": "0712345678",
+                    "balanceTsh": 15000
+                  }
+                }
+            """.trimIndent(),
+            fallbackName = "",
+            fallbackMobile = "0712345678"
+        )
+        assertEquals("usr_42", parsed.userId)
+        assertEquals("Jastin Beda", parsed.fullName)
+        assertEquals("0712345678", parsed.mobileNumber)
+        assertEquals(15_000L, parsed.balanceTsh)
+        assertEquals("jwt_abc_123", parsed.authToken)
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,22 +32,19 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -70,14 +67,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.rememberKeyboardVisibilityTrigger
-import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.RoyalBlueDark
 
 private enum class AuthMode(val label: String) {
     LOGIN("Log In"),
@@ -107,332 +103,329 @@ fun AuthScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.surface)
             .imePadding()
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 20.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .widthIn(max = 460.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            AuthHeroHeader()
+            Spacer(modifier = Modifier.height(8.dp))
 
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+            // Flat Facebook-style brand emblem & wordmark directly on the page
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .background(RoyalBlue, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    SingleChoiceSegmentedButtonRow(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        AuthMode.entries.forEachIndexed { index, item ->
-                            SegmentedButton(
-                                selected = mode == item,
-                                onClick = {
+                    Text(
+                        text = "L",
+                        color = Color.White,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = RoyalBlue
+                )
+                Text(
+                    text = stringResource(R.string.auth_hero_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            // Flat underline mode tabs (no outer card or segmented pill container)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    AuthMode.entries.forEach { item ->
+                        val selected = mode == item
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable {
                                     if (mode != item) {
                                         mode = item
                                         onClearError()
                                     }
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = AuthMode.entries.size
-                                ),
-                                modifier = Modifier.testTag(
+                                }
+                                .testTag(
                                     if (item == AuthMode.LOGIN) "auth_tab_login" else "auth_tab_register"
-                                )
-                            ) {
-                                Text(
-                                    text = item.label,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedContent(
-                        targetState = mode,
-                        label = "auth_mode_transition"
-                    ) { currentMode ->
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Bottom
                         ) {
                             Text(
-                                text = if (currentMode == AuthMode.LOGIN) {
-                                    stringResource(R.string.auth_login_heading)
+                                text = item.label,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) {
+                                    RoyalBlue
                                 } else {
-                                    stringResource(R.string.auth_register_heading)
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
+                                modifier = Modifier.padding(vertical = 12.dp)
                             )
-                            Text(
-                                text = if (currentMode == AuthMode.LOGIN) {
-                                    stringResource(R.string.auth_login_subheading)
-                                } else {
-                                    stringResource(R.string.auth_register_subheading)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            if (currentMode == AuthMode.REGISTER) {
-                                AuthLabeledField(
-                                    value = fullName,
-                                    onValueChange = {
-                                        fullName = it
-                                        onClearError()
-                                    },
-                                    label = stringResource(R.string.auth_label_full_name),
-                                    placeholder = stringResource(R.string.auth_placeholder_full_name),
-                                    leadingIcon = Icons.Filled.Badge,
-                                    keyboardType = KeyboardType.Text,
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next,
-                                    onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
-                                    testTag = "auth_input_name"
-                                )
-                            }
-
-                            AuthLabeledField(
-                                value = mobileNumber,
-                                onValueChange = {
-                                    mobileNumber = it
-                                    onClearError()
-                                },
-                                label = stringResource(R.string.auth_label_mobile),
-                                placeholder = stringResource(R.string.auth_placeholder_mobile),
-                                leadingIcon = Icons.Filled.PhoneAndroid,
-                                keyboardType = KeyboardType.Phone,
-                                imeAction = ImeAction.Next,
-                                onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
-                                testTag = "auth_input_mobile"
-                            )
-
-                            AuthPasswordField(
-                                value = password,
-                                onValueChange = {
-                                    password = it
-                                    onClearError()
-                                },
-                                label = stringResource(R.string.auth_label_password),
-                                placeholder = if (currentMode == AuthMode.REGISTER) {
-                                    stringResource(R.string.auth_placeholder_password_create)
-                                } else {
-                                    stringResource(R.string.auth_placeholder_password_login)
-                                },
-                                passwordVisible = passwordVisible,
-                                onToggleVisibility = { passwordVisible = !passwordVisible },
-                                imeAction = if (currentMode == AuthMode.REGISTER) ImeAction.Next else ImeAction.Done,
-                                onImeAction = {
-                                    if (currentMode == AuthMode.REGISTER) {
-                                        focusManager.moveFocus(FocusDirection.Down)
-                                    } else {
-                                        focusManager.clearFocus()
-                                        onLogin(mobileNumber, password)
-                                    }
-                                },
-                                testTag = "auth_input_password"
-                            )
-
-                            if (currentMode == AuthMode.REGISTER) {
-                                AuthPasswordField(
-                                    value = confirmPassword,
-                                    onValueChange = {
-                                        confirmPassword = it
-                                        onClearError()
-                                    },
-                                    label = stringResource(R.string.auth_label_confirm_password),
-                                    placeholder = stringResource(R.string.auth_placeholder_confirm_password),
-                                    passwordVisible = confirmPasswordVisible,
-                                    onToggleVisibility = { confirmPasswordVisible = !confirmPasswordVisible },
-                                    imeAction = ImeAction.Done,
-                                    onImeAction = {
-                                        focusManager.clearFocus()
-                                        onRegister(fullName, mobileNumber, password, confirmPassword)
-                                    },
-                                    testTag = "auth_input_confirm_password"
-                                )
-                            }
-                        }
-                    }
-
-                    if (!authError.isNullOrBlank()) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_error_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ErrorOutline,
-                                    contentDescription = "Authentication error",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = authError,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            if (mode == AuthMode.LOGIN) {
-                                onLogin(mobileNumber, password)
-                            } else {
-                                onRegister(fullName, mobileNumber, password, confirmPassword)
-                            }
-                        },
-                        enabled = !isAuthBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RoyalBlue,
-                            contentColor = Color.White
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("btn_auth_submit")
-                    ) {
-                        if (isAuthBusy) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                        }
-                        Text(
-                            text = if (mode == AuthMode.LOGIN) {
-                                stringResource(R.string.auth_cta_login)
-                            } else {
-                                stringResource(R.string.auth_cta_register)
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (mode == AuthMode.LOGIN) {
-                                stringResource(R.string.auth_switch_to_register_prompt)
-                            } else {
-                                stringResource(R.string.auth_switch_to_login_prompt)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        TextButton(
-                            onClick = {
-                                mode = if (mode == AuthMode.LOGIN) AuthMode.REGISTER else AuthMode.LOGIN
-                                onClearError()
-                            },
-                            modifier = Modifier.testTag("btn_auth_switch_mode")
-                        ) {
-                            Text(
-                                text = if (mode == AuthMode.LOGIN) {
-                                    stringResource(R.string.auth_cta_register)
-                                } else {
-                                    stringResource(R.string.auth_cta_login)
-                                },
-                                fontWeight = FontWeight.Bold
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (selected) 2.5.dp else 1.dp)
+                                    .background(
+                                        if (selected) {
+                                            RoyalBlue
+                                        } else {
+                                            MaterialTheme.colorScheme.outline
+                                        }
+                                    )
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            AnimatedContent(
+                targetState = mode,
+                label = "auth_mode_transition"
+            ) { currentMode ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = if (currentMode == AuthMode.LOGIN) {
+                            stringResource(R.string.auth_login_subheading)
+                        } else {
+                            stringResource(R.string.auth_register_subheading)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (currentMode == AuthMode.REGISTER) {
+                        FlatAuthField(
+                            value = fullName,
+                            onValueChange = {
+                                fullName = it
+                                onClearError()
+                            },
+                            label = stringResource(R.string.auth_label_full_name),
+                            placeholder = stringResource(R.string.auth_placeholder_full_name),
+                            leadingIcon = Icons.Filled.Badge,
+                            keyboardType = KeyboardType.Text,
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next,
+                            onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
+                            testTag = "auth_input_name"
+                        )
+                    }
+
+                    FlatAuthField(
+                        value = mobileNumber,
+                        onValueChange = {
+                            mobileNumber = it
+                            onClearError()
+                        },
+                        label = stringResource(R.string.auth_label_mobile),
+                        placeholder = stringResource(R.string.auth_placeholder_mobile),
+                        leadingIcon = Icons.Filled.PhoneAndroid,
+                        keyboardType = KeyboardType.Phone,
+                        imeAction = ImeAction.Next,
+                        onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
+                        testTag = "auth_input_mobile"
+                    )
+
+                    FlatAuthPasswordField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            onClearError()
+                        },
+                        label = stringResource(R.string.auth_label_password),
+                        placeholder = if (currentMode == AuthMode.REGISTER) {
+                            stringResource(R.string.auth_placeholder_password_create)
+                        } else {
+                            stringResource(R.string.auth_placeholder_password_login)
+                        },
+                        passwordVisible = passwordVisible,
+                        onToggleVisibility = { passwordVisible = !passwordVisible },
+                        imeAction = if (currentMode == AuthMode.REGISTER) ImeAction.Next else ImeAction.Done,
+                        onImeAction = {
+                            if (currentMode == AuthMode.REGISTER) {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            } else {
+                                focusManager.clearFocus()
+                                onLogin(mobileNumber, password)
+                            }
+                        },
+                        testTag = "auth_input_password"
+                    )
+
+                    if (currentMode == AuthMode.REGISTER) {
+                        FlatAuthPasswordField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it
+                                onClearError()
+                            },
+                            label = stringResource(R.string.auth_label_confirm_password),
+                            placeholder = stringResource(R.string.auth_placeholder_confirm_password),
+                            passwordVisible = confirmPasswordVisible,
+                            onToggleVisibility = { confirmPasswordVisible = !confirmPasswordVisible },
+                            imeAction = ImeAction.Done,
+                            onImeAction = {
+                                focusManager.clearFocus()
+                                onRegister(fullName, mobileNumber, password, confirmPassword)
+                            },
+                            testTag = "auth_input_confirm_password"
+                        )
+                    }
+                }
+            }
+
+            if (!authError.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .testTag("auth_error_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = "Authentication error",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = authError,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    focusManager.clearFocus()
+                    if (mode == AuthMode.LOGIN) {
+                        onLogin(mobileNumber, password)
+                    } else {
+                        onRegister(fullName, mobileNumber, password, confirmPassword)
+                    }
+                },
+                enabled = !isAuthBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RoyalBlue,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("btn_auth_submit")
+            ) {
+                if (isAuthBusy) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                }
+                Text(
+                    text = if (mode == AuthMode.LOGIN) {
+                        stringResource(R.string.auth_cta_login)
+                    } else {
+                        stringResource(R.string.auth_cta_register)
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Text(
+                    text = "or",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    mode = if (mode == AuthMode.LOGIN) AuthMode.REGISTER else AuthMode.LOGIN
+                    onClearError()
+                },
+                shape = RoundedCornerShape(26.dp),
+                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("btn_auth_switch_mode")
+            ) {
+                Text(
+                    text = if (mode == AuthMode.LOGIN) {
+                        "Create new account"
+                    } else {
+                        "Already have an account? Log In"
+                    },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun AuthHeroHeader() {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF042A66),
-                            RoyalBlueDark,
-                            RoyalBlue
-                        )
-                    )
-                )
-                .padding(20.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .background(Color.White.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.VerifiedUser,
-                        contentDescription = "LetterHub Account",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = Color.White
-                    )
-                    Text(
-                        text = stringResource(R.string.auth_hero_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.88f)
-                    )
-                }
-            }
-        }
-    }
-}
+private fun flatAuthTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+    focusedContainerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+    unfocusedContainerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+    focusedBorderColor = RoyalBlue,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AuthLabeledField(
+private fun FlatAuthField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -477,7 +470,7 @@ private fun AuthLabeledField(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = label,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             placeholder = {
@@ -493,7 +486,7 @@ private fun AuthLabeledField(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             ),
-            colors = studioTextFieldColors(),
+            colors = flatAuthTextFieldColors(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 capitalization = capitalization,
@@ -504,7 +497,7 @@ private fun AuthLabeledField(
                 onNext = { onImeAction() },
                 onDone = { onImeAction() }
             ),
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { isFocused = it.isFocused }
@@ -515,7 +508,7 @@ private fun AuthLabeledField(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AuthPasswordField(
+private fun FlatAuthPasswordField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -559,7 +552,7 @@ private fun AuthPasswordField(
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = label,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             trailingIcon = {
@@ -584,7 +577,7 @@ private fun AuthPasswordField(
                 color = MaterialTheme.colorScheme.onSurface
             ),
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            colors = studioTextFieldColors(),
+            colors = flatAuthTextFieldColors(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Password,
@@ -594,7 +587,7 @@ private fun AuthPasswordField(
                 onNext = { onImeAction() },
                 onDone = { onImeAction() }
             ),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { isFocused = it.isFocused }

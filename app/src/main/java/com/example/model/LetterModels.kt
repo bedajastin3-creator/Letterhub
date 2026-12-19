@@ -255,7 +255,9 @@ data class UserAccount(
     val mobileNumber: String,
     val fullName: String,
     val balanceTsh: Long = 0L,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val remoteUserId: String = "",
+    val authToken: String = ""
 )
 
 data class WalletTransaction(
