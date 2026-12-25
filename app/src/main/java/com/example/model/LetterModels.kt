@@ -251,13 +251,79 @@ data class CuratedJobOpportunity(
     val tag: String
 )
 
+const val HALOTEL_PAYMENT_NUMBER = "0616069692"
+const val HALOTEL_PAYMENT_NAME = "Jastin Beda"
+const val HALOTEL_NETWORK_NAME = "Halotel"
+const val MIN_TOPUP_AMOUNT_TSH = 500L
+const val MAX_TOPUP_AMOUNT_TSH = 10_000_000L
+
+data class TopUpPlan(
+    val amountTsh: Long,
+    val title: String,
+    val subtitle: String,
+    val isPopular: Boolean = false
+)
+
+val DEFAULT_TOPUP_PLANS = listOf(
+    TopUpPlan(amountTsh = 500L, title = "Starter", subtitle = "TSh 500 • Quick top-up"),
+    TopUpPlan(amountTsh = 1_000L, title = "Basic", subtitle = "TSh 1,000 • Standard plan"),
+    TopUpPlan(amountTsh = 2_000L, title = "Plus", subtitle = "TSh 2,000 • Popular", isPopular = true),
+    TopUpPlan(amountTsh = 5_000L, title = "Pro", subtitle = "TSh 5,000 • Best value"),
+    TopUpPlan(amountTsh = 10_000L, title = "Business", subtitle = "TSh 10,000 • Heavy use")
+)
+
+enum class PaymentRequestStatus(val label: String) {
+    PENDING("Pending"),
+    APPROVED("Approved"),
+    REJECTED("Rejected");
+
+    companion object {
+        fun fromStored(value: String): PaymentRequestStatus =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: PENDING
+    }
+}
+
+data class PaymentRequest(
+    val id: String,
+    val userMobile: String,
+    val userFullName: String,
+    val userRemoteId: String = "",
+    val amountTsh: Long,
+    val payerName: String,
+    val senderPhoneOrAgent: String,
+    val paymentMethod: String = HALOTEL_NETWORK_NAME,
+    val status: PaymentRequestStatus = PaymentRequestStatus.PENDING,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val reviewedAtMillis: Long? = null,
+    val reviewedBy: String = "",
+    val reviewNote: String = "",
+    val serverSynced: Boolean = false
+)
+
+fun isPlatformAdminRoleOrMobile(role: String, serverIsAdmin: Boolean, mobileNumber: String): Boolean {
+    val normalizedRole = role.trim().lowercase()
+    if (serverIsAdmin) return true
+    if (normalizedRole == "admin" ||
+        normalizedRole == "superadmin" ||
+        normalizedRole == "super_admin" ||
+        normalizedRole == "platform_admin" ||
+        normalizedRole == "owner"
+    ) {
+        return true
+    }
+    val digits = mobileNumber.filter { it.isDigit() }
+    return digits == "0616069692" || digits == "255616069692" || digits == "616069692"
+}
+
 data class UserAccount(
     val mobileNumber: String,
     val fullName: String,
     val balanceTsh: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val remoteUserId: String = "",
-    val authToken: String = ""
+    val authToken: String = "",
+    val role: String = "user",
+    val isAdmin: Boolean = false
 )
 
 data class WalletTransaction(
@@ -265,5 +331,9 @@ data class WalletTransaction(
     val mobileNumber: String,
     val amountTsh: Long,
     val description: String,
-    val createdAtMillis: Long = System.currentTimeMillis()
-)
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val isDebit: Boolean = amountTsh < 0L
+) {
+    val displayAmountTsh: Long
+        get() = kotlin.math.abs(amountTsh)
+}

@@ -6,9 +6,11 @@ import android.util.Patterns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.LetterParser
+import com.example.data.local.AuthTokenStore
 import com.example.data.local.LetterHubDatabase
 import com.example.data.local.LocalLetterRepository
 import com.example.data.remote.LiveBackendRepository
+import com.example.data.remote.UnauthorizedAuthException
 import com.example.model.AccentPalette
 import com.example.model.DocumentLayoutConfig
 import com.example.model.EditableLetterFields
@@ -21,6 +23,7 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.SignatureMode
 import com.example.data.local.PasswordHasher
+import com.example.model.PaymentRequest
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
@@ -76,7 +79,13 @@ data class LetterStudioUiState(
     val isInLetterWorkspace: Boolean = false,
     val authError: String? = null,
     val isAuthBusy: Boolean = false,
-    val walletTransactions: List<WalletTransaction> = emptyList()
+    val isWalletLoading: Boolean = false,
+    val walletError: String? = null,
+    val walletTransactions: List<WalletTransaction> = emptyList(),
+    val userPaymentRequests: List<PaymentRequest> = emptyList(),
+    val allPaymentRequests: List<PaymentRequest> = emptyList(),
+    val isInAdminPanel: Boolean = false,
+    val isAdminActionBusy: Boolean = false
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -88,6 +97,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
         LocalLetterRepository(dao)
     }
 
+    private val authTokenStore: AuthTokenStore by lazy {
+        AuthTokenStore(application)
+    }
+
     private val liveBackend: LiveBackendRepository by lazy {
         LiveBackendRepository()
     }
@@ -96,7 +109,12 @@ class LetterStudioViewModel @JvmOverloads constructor(
     val uiState: StateFlow<LetterStudioUiState> = _uiState.asStateFlow()
 
     private var walletTxJob: Job? = null
+    private var userPaymentRequestsJob: Job? = null
+    private var adminPaymentRequestsJob: Job? = null
     private var observedWalletMobile: String? = null
+    private var observedAdminKey: String? = null
+    private var hasAttemptedSessionRefresh: Boolean = false
+    private var isRestoringFromToken: Boolean = false
 
     val savedLetters: StateFlow<List<GeneratedLetterPackage>> = repository.savedLettersFlow
         .stateIn(
@@ -141,17 +159,36 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 if (account == null) {
                     walletTxJob?.cancel()
                     walletTxJob = null
+                    userPaymentRequestsJob?.cancel()
+                    userPaymentRequestsJob = null
+                    adminPaymentRequestsJob?.cancel()
+                    adminPaymentRequestsJob = null
                     observedWalletMobile = null
-                    _uiState.update {
-                        it.copy(
-                            isAuthLoading = false,
-                            currentAccount = null,
-                            isInLetterWorkspace = false,
-                            isInStudio = false,
-                            walletTransactions = emptyList()
-                        )
+                    observedAdminKey = null
+                    val storedToken = authTokenStore.getToken()
+                    if (storedToken.isNotBlank() && !hasAttemptedSessionRefresh && !isRestoringFromToken) {
+                        hasAttemptedSessionRefresh = true
+                        isRestoringFromToken = true
+                        restoreSessionFromToken(storedToken, fallbackAccount = null)
+                    } else if (!isRestoringFromToken) {
+                        _uiState.update {
+                            it.copy(
+                                isAuthLoading = false,
+                                currentAccount = null,
+                                isInLetterWorkspace = false,
+                                isInStudio = false,
+                                isInAdminPanel = false,
+                                walletTransactions = emptyList(),
+                                userPaymentRequests = emptyList(),
+                                allPaymentRequests = emptyList()
+                            )
+                        }
                     }
                 } else {
+                    val activeToken = authTokenStore.getToken().ifBlank { account.authToken }
+                    if (account.authToken.isNotBlank() && authTokenStore.getToken().isBlank()) {
+                        authTokenStore.saveToken(account.authToken)
+                    }
                     _uiState.update { state ->
                         val updatedPersonal = state.personalInfo.copy(
                             fullName = state.personalInfo.fullName.ifBlank { account.fullName },
@@ -159,7 +196,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         )
                         state.copy(
                             isAuthLoading = false,
-                            currentAccount = account,
+                            currentAccount = account.copy(authToken = activeToken),
                             personalInfo = updatedPersonal
                         )
                     }
@@ -171,8 +208,98 @@ class LetterStudioViewModel @JvmOverloads constructor(
                                 _uiState.update { it.copy(walletTransactions = txs) }
                             }
                         }
+                        userPaymentRequestsJob?.cancel()
+                        userPaymentRequestsJob = viewModelScope.launch {
+                            repository.observePaymentRequestsForUser(account.mobileNumber).collectLatest { reqs ->
+                                _uiState.update { it.copy(userPaymentRequests = reqs) }
+                            }
+                        }
+                    }
+                    val adminKey = if (account.isAdmin) account.mobileNumber else null
+                    if (observedAdminKey != adminKey) {
+                        observedAdminKey = adminKey
+                        adminPaymentRequestsJob?.cancel()
+                        if (account.isAdmin) {
+                            adminPaymentRequestsJob = viewModelScope.launch {
+                                repository.allPaymentRequestsFlow.collectLatest { allReqs ->
+                                    _uiState.update { it.copy(allPaymentRequests = allReqs) }
+                                }
+                            }
+                        } else {
+                            adminPaymentRequestsJob = null
+                            _uiState.update { it.copy(allPaymentRequests = emptyList(), isInAdminPanel = false) }
+                        }
+                    }
+                    if (activeToken.isNotBlank() && !hasAttemptedSessionRefresh && !isRestoringFromToken) {
+                        hasAttemptedSessionRefresh = true
+                        restoreSessionFromToken(activeToken, fallbackAccount = account)
                     }
                 }
+            }
+        }
+    }
+
+    private suspend fun restoreSessionFromToken(
+        token: String,
+        fallbackAccount: UserAccount?
+    ) {
+        try {
+            val profile = liveBackend.fetchCurrentUser(token)
+            val resolvedToken = profile.authToken.ifBlank { token }
+            authTokenStore.saveToken(resolvedToken)
+            val mobile = profile.mobileNumber.ifBlank { fallbackAccount?.mobileNumber.orEmpty() }
+            if (mobile.isBlank() && profile.userId.isBlank()) {
+                isRestoringFromToken = false
+                _uiState.update { it.copy(isAuthLoading = false) }
+                return
+            }
+            val savedAccount = repository.saveAuthenticatedSession(
+                userId = profile.userId.ifBlank { fallbackAccount?.remoteUserId.orEmpty() },
+                fullName = profile.fullName.ifBlank { fallbackAccount?.fullName.orEmpty() },
+                mobileNumber = mobile.ifBlank { profile.userId },
+                serverBalanceTsh = profile.balanceTsh ?: fallbackAccount?.balanceTsh,
+                authToken = resolvedToken,
+                role = profile.role.ifBlank { fallbackAccount?.role ?: "user" },
+                isAdmin = profile.isAdmin || (fallbackAccount?.isAdmin == true)
+            )
+            isRestoringFromToken = false
+            _uiState.update { state ->
+                state.copy(
+                    isAuthLoading = false,
+                    currentAccount = savedAccount,
+                    personalInfo = state.personalInfo.copy(
+                        fullName = state.personalInfo.fullName.ifBlank { savedAccount.fullName },
+                        phone = state.personalInfo.phone.ifBlank { savedAccount.mobileNumber },
+                        email = state.personalInfo.email.ifBlank { profile.email }
+                    )
+                )
+            }
+            refreshWallet(silent = true)
+        } catch (e: CancellationException) {
+            isRestoringFromToken = false
+            throw e
+        } catch (e: UnauthorizedAuthException) {
+            Log.w(TAG, "Stored session token rejected by /api/auth/user/me", e)
+            authTokenStore.clearToken()
+            repository.logoutAccount()
+            isRestoringFromToken = false
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    currentAccount = null,
+                    isInLetterWorkspace = false,
+                    isInStudio = false,
+                    authError = e.message ?: "Your session has expired. Please log in again."
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not refresh profile from /api/auth/user/me", e)
+            isRestoringFromToken = false
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    currentAccount = fallbackAccount ?: it.currentAccount
+                )
             }
         }
     }
@@ -216,27 +343,36 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     mobileNumber = cleanMobile,
                     password = password
                 )
+                if (remote.authToken.isNotBlank()) {
+                    authTokenStore.saveToken(remote.authToken)
+                }
+                hasAttemptedSessionRefresh = true
                 val account = repository.saveAuthenticatedSession(
                     userId = remote.userId,
                     fullName = remote.fullName.ifBlank { cleanName },
                     mobileNumber = remote.mobileNumber.ifBlank { cleanMobile },
                     serverBalanceTsh = remote.balanceTsh,
-                    authToken = remote.authToken
+                    authToken = remote.authToken,
+                    role = remote.role,
+                    isAdmin = remote.isAdmin
                 )
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
+                        isAuthLoading = false,
                         currentAccount = account,
                         isInLetterWorkspace = false,
                         isInStudio = false,
                         authError = null,
                         personalInfo = state.personalInfo.copy(
                             fullName = state.personalInfo.fullName.ifBlank { account.fullName },
-                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber },
+                            email = state.personalInfo.email.ifBlank { remote.email }
                         ),
                         snackbarMessage = "Account created. Welcome, ${account.fullName}"
                     )
                 }
+                refreshWallet(silent = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -276,27 +412,36 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     mobileNumber = cleanIdentifier,
                     password = password
                 )
+                if (remote.authToken.isNotBlank()) {
+                    authTokenStore.saveToken(remote.authToken)
+                }
+                hasAttemptedSessionRefresh = true
                 val account = repository.saveAuthenticatedSession(
                     userId = remote.userId,
                     fullName = remote.fullName,
                     mobileNumber = remote.mobileNumber.ifBlank { cleanIdentifier },
                     serverBalanceTsh = remote.balanceTsh,
-                    authToken = remote.authToken
+                    authToken = remote.authToken,
+                    role = remote.role,
+                    isAdmin = remote.isAdmin
                 )
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
+                        isAuthLoading = false,
                         currentAccount = account,
                         isInLetterWorkspace = false,
                         isInStudio = false,
                         authError = null,
                         personalInfo = state.personalInfo.copy(
                             fullName = state.personalInfo.fullName.ifBlank { account.fullName },
-                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber },
+                            email = state.personalInfo.email.ifBlank { remote.email }
                         ),
                         snackbarMessage = "Welcome back, ${account.fullName}"
                     )
                 }
+                refreshWallet(silent = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -313,39 +458,419 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun logoutAccount() {
         viewModelScope.launch {
+            authTokenStore.clearToken()
+            hasAttemptedSessionRefresh = false
+            isRestoringFromToken = false
             repository.logoutAccount()
             _uiState.update {
                 it.copy(
                     currentAccount = null,
                     isInLetterWorkspace = false,
                     isInStudio = false,
+                    isInAdminPanel = false,
                     showArchiveSheet = false,
                     authError = null,
+                    isWalletLoading = false,
+                    walletError = null,
+                    userPaymentRequests = emptyList(),
+                    allPaymentRequests = emptyList(),
                     snackbarMessage = "Signed out of your account"
                 )
             }
         }
     }
 
-    fun topUpBalance(amountTsh: Long, onResult: (Result<Long>) -> Unit) {
-        val mobile = _uiState.value.currentAccount?.mobileNumber
-        if (mobile.isNullOrBlank()) {
-            onResult(Result.failure(IllegalStateException("Please sign in first.")))
+    fun refreshWallet(silent: Boolean = false) {
+        val account = _uiState.value.currentAccount ?: return
+        val token = authTokenStore.getToken().ifBlank { account.authToken }
+        if (token.isBlank()) {
+            if (!silent) {
+                _uiState.update { it.copy(walletError = "Please sign in again to sync your wallet.") }
+            }
             return
         }
         viewModelScope.launch {
-            val result = repository.topUpAccountBalance(mobile, amountTsh)
-            result.onSuccess {
+            _uiState.update { it.copy(isWalletLoading = true, walletError = if (silent) it.walletError else null) }
+            try {
+                val snapshot = liveBackend.fetchWalletMe(token = token, mobileNumber = account.mobileNumber)
+                repository.syncWalletSnapshot(
+                    mobileNumber = account.mobileNumber,
+                    balanceTsh = snapshot.balanceTsh,
+                    transactions = snapshot.transactions,
+                    replaceTransactions = true
+                )
+                _uiState.update { state ->
+                    val updatedAccount = state.currentAccount?.let { cur ->
+                        if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                    }
+                    state.copy(
+                        isWalletLoading = false,
+                        walletError = null,
+                        currentAccount = updatedAccount,
+                        walletTransactions = snapshot.transactions
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UnauthorizedAuthException) {
+                Log.w(TAG, "Wallet session rejected by server", e)
+                authTokenStore.clearToken()
+                repository.logoutAccount()
                 _uiState.update {
-                    it.copy(snackbarMessage = "Balance topped up by ${PasswordHasher.formatTsh(amountTsh)}")
+                    it.copy(
+                        isWalletLoading = false,
+                        walletError = null,
+                        currentAccount = null,
+                        isInLetterWorkspace = false,
+                        isInStudio = false,
+                        authError = e.message ?: "Your session has expired. Please log in again."
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Wallet sync failed", e)
+                _uiState.update {
+                    it.copy(
+                        isWalletLoading = false,
+                        walletError = if (silent && it.walletTransactions.isNotEmpty()) {
+                            null
+                        } else {
+                            e.localizedMessage ?: "Unable to sync wallet right now."
+                        }
+                    )
                 }
             }
-            onResult(result)
+        }
+    }
+
+    fun topUpBalance(amountTsh: Long, onResult: (Result<Long>) -> Unit) {
+        val account = _uiState.value.currentAccount
+        if (account == null) {
+            onResult(Result.failure(IllegalStateException("Please sign in first.")))
+            return
+        }
+        val token = authTokenStore.getToken().ifBlank { account.authToken }
+        if (token.isBlank()) {
+            onResult(Result.failure(IllegalStateException("Session expired. Please log in again.")))
+            return
+        }
+        if (amountTsh < 500L || amountTsh > 10_000_000L) {
+            onResult(Result.failure(IllegalArgumentException("Enter an amount between TSh 500 and TSh 10,000,000.")))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWalletLoading = true, walletError = null) }
+            try {
+                val snapshot = liveBackend.topUpWallet(
+                    token = token,
+                    mobileNumber = account.mobileNumber,
+                    amountTsh = amountTsh,
+                    description = "Wallet Top-Up"
+                )
+                val newBalance = snapshot.balanceTsh ?: (account.balanceTsh + amountTsh)
+                repository.syncWalletSnapshot(
+                    mobileNumber = account.mobileNumber,
+                    balanceTsh = newBalance,
+                    transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
+                    replaceTransactions = snapshot.transactions.isNotEmpty()
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        isWalletLoading = false,
+                        walletError = null,
+                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance),
+                        walletTransactions = if (snapshot.transactions.isNotEmpty()) snapshot.transactions else state.walletTransactions,
+                        snackbarMessage = snapshot.message.ifBlank {
+                            "Balance topped up by ${PasswordHasher.formatTsh(amountTsh)}"
+                        }
+                    )
+                }
+                if (snapshot.transactions.isEmpty()) {
+                    refreshWallet(silent = true)
+                }
+                onResult(Result.success(newBalance))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UnauthorizedAuthException) {
+                authTokenStore.clearToken()
+                repository.logoutAccount()
+                _uiState.update {
+                    it.copy(
+                        isWalletLoading = false,
+                        currentAccount = null,
+                        isInLetterWorkspace = false,
+                        isInStudio = false,
+                        authError = e.message ?: "Your session has expired. Please log in again."
+                    )
+                }
+                onResult(Result.failure(e))
+            } catch (e: Exception) {
+                Log.e(TAG, "Wallet top-up failed", e)
+                _uiState.update { it.copy(isWalletLoading = false) }
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    fun deductBalance(amountTsh: Long, reason: String, onResult: (Result<Long>) -> Unit) {
+        val account = _uiState.value.currentAccount
+        if (account == null) {
+            onResult(Result.failure(IllegalStateException("Please sign in first.")))
+            return
+        }
+        val token = authTokenStore.getToken().ifBlank { account.authToken }
+        if (token.isBlank()) {
+            onResult(Result.failure(IllegalStateException("Session expired. Please log in again.")))
+            return
+        }
+        if (amountTsh <= 0L) {
+            onResult(Result.failure(IllegalArgumentException("Enter a valid amount greater than TSh 0.")))
+            return
+        }
+        if (amountTsh > account.balanceTsh) {
+            onResult(Result.failure(IllegalArgumentException("Insufficient balance (${PasswordHasher.formatTsh(account.balanceTsh)} available).")))
+            return
+        }
+        val cleanReason = reason.trim().ifBlank { "Balance Deduction" }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWalletLoading = true, walletError = null) }
+            try {
+                val snapshot = liveBackend.deductWallet(
+                    token = token,
+                    mobileNumber = account.mobileNumber,
+                    amountTsh = amountTsh,
+                    description = cleanReason
+                )
+                val newBalance = snapshot.balanceTsh ?: (account.balanceTsh - amountTsh).coerceAtLeast(0L)
+                repository.syncWalletSnapshot(
+                    mobileNumber = account.mobileNumber,
+                    balanceTsh = newBalance,
+                    transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
+                    replaceTransactions = snapshot.transactions.isNotEmpty()
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        isWalletLoading = false,
+                        walletError = null,
+                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance),
+                        walletTransactions = if (snapshot.transactions.isNotEmpty()) snapshot.transactions else state.walletTransactions,
+                        snackbarMessage = snapshot.message.ifBlank {
+                            "Deducted ${PasswordHasher.formatTsh(amountTsh)} from balance"
+                        }
+                    )
+                }
+                if (snapshot.transactions.isEmpty()) {
+                    refreshWallet(silent = true)
+                }
+                onResult(Result.success(newBalance))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UnauthorizedAuthException) {
+                authTokenStore.clearToken()
+                repository.logoutAccount()
+                _uiState.update {
+                    it.copy(
+                        isWalletLoading = false,
+                        currentAccount = null,
+                        isInLetterWorkspace = false,
+                        isInStudio = false,
+                        authError = e.message ?: "Your session has expired. Please log in again."
+                    )
+                }
+                onResult(Result.failure(e))
+            } catch (e: Exception) {
+                Log.e(TAG, "Wallet deduction failed", e)
+                _uiState.update { it.copy(isWalletLoading = false) }
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    fun submitPaymentRequest(
+        amountTsh: Long,
+        payerName: String,
+        senderPhoneOrAgent: String,
+        onResult: (Result<PaymentRequest>) -> Unit
+    ) {
+        val account = _uiState.value.currentAccount
+        if (account == null) {
+            onResult(Result.failure(IllegalStateException("Tafadhali ingia kwenye akaunti kwanza.")))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.submitPaymentRequest(
+                account = account,
+                amountTsh = amountTsh,
+                payerName = payerName,
+                senderPhoneOrAgent = senderPhoneOrAgent
+            )
+            res.onSuccess { req ->
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = "Ombi la malipo la ${PasswordHasher.formatTsh(req.amountTsh)} limewasilishwa. Subiri dk 5 hadi 10 kwa uthibitisho."
+                    )
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun openAdminPanel() {
+        val account = _uiState.value.currentAccount ?: return
+        if (!account.isAdmin) {
+            _uiState.update { it.copy(snackbarMessage = "Admin access required.") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isInAdminPanel = true,
+                isInLetterWorkspace = false,
+                isInStudio = false,
+                showArchiveSheet = false
+            )
+        }
+    }
+
+    fun closeAdminPanel() {
+        _uiState.update { it.copy(isInAdminPanel = false) }
+    }
+
+    fun approvePaymentRequest(
+        requestId: String,
+        reviewNote: String = "",
+        onResult: (Result<PaymentRequest>) -> Unit = {}
+    ) {
+        val admin = _uiState.value.currentAccount
+        if (admin == null || !admin.isAdmin) {
+            onResult(Result.failure(SecurityException("Only platform administrators can approve payments.")))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminActionBusy = true) }
+            try {
+                val pending = repository.findPaymentRequest(requestId)
+                if (pending == null) {
+                    _uiState.update { it.copy(isAdminActionBusy = false) }
+                    onResult(Result.failure(IllegalStateException("Payment request not found.")))
+                    return@launch
+                }
+                if (pending.status != com.example.model.PaymentRequestStatus.PENDING) {
+                    _uiState.update { it.copy(isAdminActionBusy = false) }
+                    onResult(Result.failure(IllegalStateException("This payment has already been reviewed.")))
+                    return@launch
+                }
+
+                val isSameAsSignedInAdmin =
+                    PasswordHasher.normalizeMobileNumber(pending.userMobile) ==
+                        PasswordHasher.normalizeMobileNumber(admin.mobileNumber)
+                val adminToken = authTokenStore.getToken().ifBlank { admin.authToken }
+
+                var syncedToServer = false
+                var creditLocal = true
+                if (isSameAsSignedInAdmin && adminToken.isNotBlank()) {
+                    runCatching {
+                        val snapshot = liveBackend.topUpWallet(
+                            token = adminToken,
+                            mobileNumber = admin.mobileNumber,
+                            amountTsh = pending.amountTsh,
+                            description = "Halotel Payment Approved (${pending.payerName})"
+                        )
+                        syncedToServer = true
+                        if (snapshot.balanceTsh != null) {
+                            repository.syncWalletSnapshot(
+                                mobileNumber = admin.mobileNumber,
+                                balanceTsh = snapshot.balanceTsh,
+                                transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
+                                replaceTransactions = snapshot.transactions.isNotEmpty()
+                            )
+                            creditLocal = false
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Server wallet topup skipped/failed during admin approval; crediting local ledger", err)
+                    }
+                }
+
+                val approvedRes = repository.approvePaymentRequest(
+                    requestId = requestId,
+                    reviewedBy = admin.fullName.ifBlank { admin.mobileNumber },
+                    reviewNote = reviewNote,
+                    creditLocalBalance = creditLocal,
+                    serverSynced = syncedToServer
+                )
+                approvedRes.onSuccess { approved ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            snackbarMessage = buildString {
+                                append("Approved ${PasswordHasher.formatTsh(approved.amountTsh)} for ${approved.userFullName}")
+                                if (syncedToServer) append(" (server synced)")
+                            }
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            snackbarMessage = err.message ?: "Unable to approve payment."
+                        )
+                    }
+                }
+                onResult(approvedRes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Admin approval failed", e)
+                _uiState.update { it.copy(isAdminActionBusy = false) }
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    fun rejectPaymentRequest(
+        requestId: String,
+        reviewNote: String = "",
+        onResult: (Result<PaymentRequest>) -> Unit = {}
+    ) {
+        val admin = _uiState.value.currentAccount
+        if (admin == null || !admin.isAdmin) {
+            onResult(Result.failure(SecurityException("Only platform administrators can reject payments.")))
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminActionBusy = true) }
+            try {
+                val res = repository.rejectPaymentRequest(
+                    requestId = requestId,
+                    reviewedBy = admin.fullName.ifBlank { admin.mobileNumber },
+                    reviewNote = reviewNote
+                )
+                res.onSuccess { rejected ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            snackbarMessage = "Rejected ${PasswordHasher.formatTsh(rejected.amountTsh)} request from ${rejected.userFullName}"
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            snackbarMessage = err.message ?: "Unable to reject payment."
+                        )
+                    }
+                }
+                onResult(res)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Admin rejection failed", e)
+                _uiState.update { it.copy(isAdminActionBusy = false) }
+                onResult(Result.failure(e))
+            }
         }
     }
 
     fun openLetterWorkspace() {
-        _uiState.update { it.copy(isInLetterWorkspace = true, isInStudio = false) }
+        _uiState.update { it.copy(isInLetterWorkspace = true, isInStudio = false, isInAdminPanel = false) }
     }
 
     fun returnToDashboard() {
@@ -353,10 +878,12 @@ class LetterStudioViewModel @JvmOverloads constructor(
             it.copy(
                 isInLetterWorkspace = false,
                 isInStudio = false,
+                isInAdminPanel = false,
                 isEditing = false,
                 showArchiveSheet = false
             )
         }
+        refreshWallet(silent = true)
     }
 
     fun syncHistoryFromCloud(email: String = _uiState.value.personalInfo.email) {

@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CandidateProfileEntity::class,
         LetterRecordEntity::class,
         UserAccountEntity::class,
-        WalletTransactionEntity::class
+        WalletTransactionEntity::class,
+        PaymentRequestEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class LetterHubDatabase : RoomDatabase() {
@@ -62,6 +63,34 @@ abstract class LetterHubDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `user_accounts` ADD COLUMN `role` TEXT NOT NULL DEFAULT 'user'")
+                db.execSQL("ALTER TABLE `user_accounts` ADD COLUMN `isAdmin` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `payment_requests` (
+                        `id` TEXT NOT NULL,
+                        `userMobile` TEXT NOT NULL,
+                        `userFullName` TEXT NOT NULL,
+                        `userRemoteId` TEXT NOT NULL DEFAULT '',
+                        `amountTsh` INTEGER NOT NULL,
+                        `payerName` TEXT NOT NULL,
+                        `senderPhoneOrAgent` TEXT NOT NULL,
+                        `paymentMethod` TEXT NOT NULL DEFAULT 'Halotel',
+                        `status` TEXT NOT NULL DEFAULT 'PENDING',
+                        `createdAtMillis` INTEGER NOT NULL DEFAULT 0,
+                        `reviewedAtMillis` INTEGER,
+                        `reviewedBy` TEXT NOT NULL DEFAULT '',
+                        `reviewNote` TEXT NOT NULL DEFAULT '',
+                        `serverSynced` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): LetterHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -69,7 +98,7 @@ abstract class LetterHubDatabase : RoomDatabase() {
                     LetterHubDatabase::class.java,
                     "letterhub_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

@@ -159,6 +159,12 @@ data class RegisterRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class WalletAmountRequest(
+    @Json(name = "amount") val amount: Long,
+    @Json(name = "description") val description: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class RemoteWalletDto(
     val balance: Double? = null,
     val balanceTsh: Double? = null,

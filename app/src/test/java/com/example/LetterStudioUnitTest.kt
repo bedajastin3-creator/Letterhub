@@ -361,4 +361,205 @@ class LetterStudioUnitTest {
         assertEquals(15_000L, parsed.balanceTsh)
         assertEquals("jwt_abc_123", parsed.authToken)
     }
+
+    @Test
+    fun `remote auth handles numeric id string balance bearer header and me profile merge`() {
+        val repo = LiveBackendRepository()
+        val headers = okhttp3.Headers.headersOf("Authorization", "Bearer hdr_token_99")
+        val parsedHeaderOnly = repo.parseAuthSuccessBody(
+            rawBody = """
+                {
+                  "data": {
+                    "user": {
+                      "id": 42,
+                      "full_name": "Amina Hassan",
+                      "phone_number": "0755123456",
+                      "email": "amina@example.com",
+                      "wallet": { "balance": "25,000.00" }
+                    }
+                  }
+                }
+            """.trimIndent(),
+            fallbackName = "",
+            fallbackMobile = "0755123456",
+            headers = headers
+        )
+        assertEquals("42", parsedHeaderOnly.userId)
+        assertEquals("Amina Hassan", parsedHeaderOnly.fullName)
+        assertEquals("0755123456", parsedHeaderOnly.mobileNumber)
+        assertEquals("amina@example.com", parsedHeaderOnly.email)
+        assertEquals(25_000L, parsedHeaderOnly.balanceTsh)
+        assertEquals("hdr_token_99", parsedHeaderOnly.authToken)
+
+        val base = com.example.data.remote.RemoteAuthResult(
+            mobileNumber = "0755123456",
+            authToken = "hdr_token_99"
+        )
+        val merged = repo.mergeAuthResults(base = base, profile = parsedHeaderOnly)
+        assertEquals("42", merged.userId)
+        assertEquals("Amina Hassan", merged.fullName)
+        assertEquals("amina@example.com", merged.email)
+        assertEquals(25_000L, merged.balanceTsh)
+        assertEquals("hdr_token_99", merged.authToken)
+    }
+
+    @Test
+    fun `wallet parser extracts nested balance sorts transactions and distinguishes debits and credits`() {
+        val req = com.example.data.remote.WalletAmountRequest(amount = 5000L, description = "M-Pesa Top-Up")
+        assertEquals(5000L, req.amount)
+        assertEquals("M-Pesa Top-Up", req.description)
+
+        val repo = LiveBackendRepository()
+        val snapshot = repo.parseWalletResponseBody(
+            rawBody = """
+                {
+                  "success": true,
+                  "message": "Wallet loaded",
+                  "data": {
+                    "wallet": {
+                      "balanceTsh": "12,500.00"
+                    },
+                    "recent_transactions": [
+                      {
+                        "id": "tx_old_credit",
+                        "type": "topup",
+                        "amount": 15000,
+                        "description": "Initial deposit",
+                        "created_at": 1700000000
+                      },
+                      {
+                        "id": "tx_new_debit",
+                        "type": "deduct",
+                        "amount": 2500,
+                        "note": "Cover letter export",
+                        "timestamp": 1700003600000
+                      },
+                      {
+                        "id": "tx_neg_amount",
+                        "amount_tsh": -1000,
+                        "reason": "Adjustment",
+                        "createdAt": 1700001800
+                      }
+                    ]
+                  }
+                }
+            """.trimIndent(),
+            mobileNumber = "0712345678",
+            fallbackIsDebit = false
+        )
+
+        assertEquals(12_500L, snapshot.balanceTsh)
+        assertEquals("Wallet loaded", snapshot.message)
+        assertEquals(3, snapshot.transactions.size)
+
+        val first = snapshot.transactions[0]
+        assertEquals("tx_new_debit", first.id)
+        assertTrue(first.isDebit)
+        assertEquals(-2500L, first.amountTsh)
+        assertEquals(2500L, first.displayAmountTsh)
+        assertEquals("Cover letter export", first.description)
+        assertEquals(1700003600000L, first.createdAtMillis)
+
+        val second = snapshot.transactions[1]
+        assertEquals("tx_neg_amount", second.id)
+        assertTrue(second.isDebit)
+        assertEquals(-1000L, second.amountTsh)
+        assertEquals(1000L, second.displayAmountTsh)
+        assertEquals(1700001800000L, second.createdAtMillis)
+
+        val third = snapshot.transactions[2]
+        assertEquals("tx_old_credit", third.id)
+        assertFalse(third.isDebit)
+        assertEquals(15000L, third.amountTsh)
+        assertEquals(15000L, third.displayAmountTsh)
+        assertEquals("Initial deposit", third.description)
+        assertEquals(1700000000000L, third.createdAtMillis)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `wallet parser throws server error when success is false`() {
+        val repo = LiveBackendRepository()
+        repo.parseWalletResponseBody(
+            rawBody = """{ "success": false, "message": "Insufficient balance" }""",
+            mobileNumber = "0712345678"
+        )
+    }
+
+    @Test
+    fun `wallet parser uses fallbackIsDebit when server omits transaction type`() {
+        val repo = LiveBackendRepository()
+        val snapshot = repo.parseWalletResponseBody(
+            rawBody = """
+                {
+                  "newBalance": 8000,
+                  "transactions": [
+                    { "id": "tx_1", "amount": 2000, "title": "Service fee", "createdAt": 1700005000 }
+                  ]
+                }
+            """.trimIndent(),
+            mobileNumber = "0712345678",
+            fallbackIsDebit = true
+        )
+        assertEquals(8000L, snapshot.balanceTsh)
+        assertEquals(1, snapshot.transactions.size)
+        assertTrue(snapshot.transactions[0].isDebit)
+        assertEquals(-2000L, snapshot.transactions[0].amountTsh)
+        assertEquals(2000L, snapshot.transactions[0].displayAmountTsh)
+    }
+
+    @Test
+    fun `topup plans start from 500 and use Halotel Jastin Beda details`() {
+        assertEquals(500L, com.example.model.MIN_TOPUP_AMOUNT_TSH)
+        assertEquals(500L, com.example.model.DEFAULT_TOPUP_PLANS.first().amountTsh)
+        assertTrue(com.example.model.DEFAULT_TOPUP_PLANS.all { it.amountTsh >= 500L })
+        assertEquals("0616069692", com.example.model.HALOTEL_PAYMENT_NUMBER)
+        assertEquals("Jastin Beda", com.example.model.HALOTEL_PAYMENT_NAME)
+        assertEquals("Halotel", com.example.model.HALOTEL_NETWORK_NAME)
+        assertEquals(
+            com.example.model.PaymentRequestStatus.APPROVED,
+            com.example.model.PaymentRequestStatus.fromStored("approved")
+        )
+        assertEquals(
+            com.example.model.PaymentRequestStatus.PENDING,
+            com.example.model.PaymentRequestStatus.fromStored("unknown_value")
+        )
+    }
+
+    @Test
+    fun `platform admin detection and auth role parsing behave accurately`() {
+        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("admin", false, "0712345678"))
+        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", true, "0712345678"))
+        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", false, "0616069692"))
+        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", false, "+255616069692"))
+        assertFalse(com.example.model.isPlatformAdminRoleOrMobile("user", false, "0755123456"))
+
+        val repo = LiveBackendRepository()
+        val parsed = repo.parseAuthSuccessBody(
+            rawBody = """
+                {
+                  "token": "admin_jwt",
+                  "user": {
+                    "id": 1,
+                    "name": "Jastin Beda",
+                    "phone": "0616069692",
+                    "role": "platform_admin",
+                    "is_admin": true
+                  }
+                }
+            """.trimIndent(),
+            fallbackName = "",
+            fallbackMobile = "0616069692"
+        )
+        assertEquals("platform_admin", parsed.role)
+        assertTrue(parsed.isAdmin)
+
+        val merged = repo.mergeAuthResults(
+            base = com.example.data.remote.RemoteAuthResult(role = "user", isAdmin = false),
+            profile = parsed
+        )
+        assertEquals("platform_admin", merged.role)
+        assertTrue(merged.isAdmin)
+    }
 }
+
+

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -44,9 +45,131 @@ interface LetterDao {
     @Query("UPDATE user_accounts SET balanceTsh = balanceTsh + :amountTsh WHERE mobileNumber = :mobile")
     suspend fun addBalanceTsh(mobile: String, amountTsh: Long)
 
+    @Query("UPDATE user_accounts SET balanceTsh = :balanceTsh WHERE mobileNumber = :mobile")
+    suspend fun setBalanceTsh(mobile: String, balanceTsh: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWalletTransaction(tx: WalletTransactionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWalletTransactions(txs: List<WalletTransactionEntity>)
+
+    @Query("DELETE FROM wallet_transactions WHERE mobileNumber = :mobile")
+    suspend fun deleteWalletTransactionsForMobile(mobile: String)
+
+    @Transaction
+    suspend fun replaceWalletTransactions(mobile: String, txs: List<WalletTransactionEntity>) {
+        deleteWalletTransactionsForMobile(mobile)
+        if (txs.isNotEmpty()) {
+            insertWalletTransactions(txs)
+        }
+    }
+
     @Query("SELECT * FROM wallet_transactions WHERE mobileNumber = :mobile ORDER BY createdAtMillis DESC LIMIT 20")
     fun observeWalletTransactions(mobile: String): Flow<List<WalletTransactionEntity>>
+
+    @Query("SELECT * FROM payment_requests ORDER BY createdAtMillis DESC")
+    fun observeAllPaymentRequests(): Flow<List<PaymentRequestEntity>>
+
+    @Query("SELECT * FROM payment_requests WHERE userMobile = :mobile ORDER BY createdAtMillis DESC")
+    fun observePaymentRequestsForUser(mobile: String): Flow<List<PaymentRequestEntity>>
+
+    @Query("SELECT * FROM payment_requests WHERE id = :id LIMIT 1")
+    suspend fun findPaymentRequestById(id: String): PaymentRequestEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPaymentRequest(request: PaymentRequestEntity)
+
+    @Query(
+        """
+        UPDATE payment_requests
+        SET status = :newStatus,
+            reviewedAtMillis = :reviewedAtMillis,
+            reviewedBy = :reviewedBy,
+            reviewNote = :reviewNote,
+            serverSynced = :serverSynced
+        WHERE id = :id AND status = 'PENDING'
+        """
+    )
+    suspend fun updatePendingPaymentStatus(
+        id: String,
+        newStatus: String,
+        reviewedAtMillis: Long,
+        reviewedBy: String,
+        reviewNote: String,
+        serverSynced: Boolean
+    ): Int
+
+    @Query("UPDATE payment_requests SET serverSynced = :serverSynced WHERE id = :id")
+    suspend fun markPaymentRequestServerSynced(id: String, serverSynced: Boolean)
+
+    @Transaction
+    suspend fun approvePaymentRequestAtomically(
+        requestId: String,
+        reviewedBy: String,
+        reviewNote: String,
+        reviewedAtMillis: Long,
+        creditLocalBalance: Boolean,
+        serverSynced: Boolean,
+        txId: String
+    ): PaymentRequestEntity? {
+        val existing = findPaymentRequestById(requestId) ?: return null
+        if (!existing.status.equals("PENDING", ignoreCase = true)) return null
+        val updatedRows = updatePendingPaymentStatus(
+            id = requestId,
+            newStatus = "APPROVED",
+            reviewedAtMillis = reviewedAtMillis,
+            reviewedBy = reviewedBy,
+            reviewNote = reviewNote,
+            serverSynced = serverSynced
+        )
+        if (updatedRows == 0) return null
+
+        if (creditLocalBalance) {
+            addBalanceTsh(existing.userMobile, existing.amountTsh)
+        }
+        insertWalletTransaction(
+            WalletTransactionEntity(
+                id = txId,
+                mobileNumber = existing.userMobile,
+                amountTsh = existing.amountTsh,
+                description = "Halotel Top-Up Approved (${existing.payerName})",
+                createdAtMillis = reviewedAtMillis
+            )
+        )
+        return existing.copy(
+            status = "APPROVED",
+            reviewedAtMillis = reviewedAtMillis,
+            reviewedBy = reviewedBy,
+            reviewNote = reviewNote,
+            serverSynced = serverSynced
+        )
+    }
+
+    @Transaction
+    suspend fun rejectPaymentRequestAtomically(
+        requestId: String,
+        reviewedBy: String,
+        reviewNote: String,
+        reviewedAtMillis: Long
+    ): PaymentRequestEntity? {
+        val existing = findPaymentRequestById(requestId) ?: return null
+        if (!existing.status.equals("PENDING", ignoreCase = true)) return null
+        val updatedRows = updatePendingPaymentStatus(
+            id = requestId,
+            newStatus = "REJECTED",
+            reviewedAtMillis = reviewedAtMillis,
+            reviewedBy = reviewedBy,
+            reviewNote = reviewNote,
+            serverSynced = false
+        )
+        if (updatedRows == 0) return null
+        return existing.copy(
+            status = "REJECTED",
+            reviewedAtMillis = reviewedAtMillis,
+            reviewedBy = reviewedBy,
+            reviewNote = reviewNote,
+            serverSynced = false
+        )
+    }
 }

@@ -4,6 +4,10 @@ import com.example.model.AtsAnalysis
 import com.example.model.ExperienceMatchType
 import com.example.model.GeneratedLetterPackage
 import com.example.model.JobInfo
+import com.example.model.MAX_TOPUP_AMOUNT_TSH
+import com.example.model.MIN_TOPUP_AMOUNT_TSH
+import com.example.model.PaymentRequest
+import com.example.model.PaymentRequestStatus
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
@@ -11,6 +15,7 @@ import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
+import com.example.model.isPlatformAdminRoleOrMobile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -45,14 +50,28 @@ class LocalLetterRepository(private val dao: LetterDao) {
 
     val loggedInAccountFlow: Flow<UserAccount?> = dao.observeLoggedInAccount().map { entity ->
         entity?.let {
+            val resolvedIsAdmin = isPlatformAdminRoleOrMobile(it.role, it.isAdmin, it.mobileNumber)
             UserAccount(
                 mobileNumber = it.mobileNumber,
                 fullName = it.fullName,
                 balanceTsh = it.balanceTsh,
                 createdAtMillis = it.createdAtMillis,
                 remoteUserId = it.remoteUserId,
-                authToken = it.authToken
+                authToken = it.authToken,
+                role = it.role,
+                isAdmin = resolvedIsAdmin
             )
+        }
+    }
+
+    val allPaymentRequestsFlow: Flow<List<PaymentRequest>> = dao.observeAllPaymentRequests().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    fun observePaymentRequestsForUser(mobileNumber: String): Flow<List<PaymentRequest>> {
+        val normalized = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        return dao.observePaymentRequestsForUser(normalized).map { list ->
+            list.map { it.toDomain() }
         }
     }
 
@@ -142,13 +161,21 @@ class LocalLetterRepository(private val dao: LetterDao) {
         fullName: String,
         mobileNumber: String,
         serverBalanceTsh: Long?,
-        authToken: String
+        authToken: String,
+        role: String = "user",
+        isAdmin: Boolean = false
     ): UserAccount {
         val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
         val existing = dao.findAccountByMobile(cleanMobile)
         val resolvedName = fullName.trim().ifBlank { existing?.fullName.orEmpty() }.ifBlank { cleanMobile }
         val resolvedBalance = serverBalanceTsh ?: existing?.balanceTsh ?: 0L
         val createdAt = existing?.createdAtMillis ?: System.currentTimeMillis()
+        val resolvedRole = role.trim().ifBlank { existing?.role ?: "user" }
+        val resolvedIsAdmin = isPlatformAdminRoleOrMobile(
+            role = resolvedRole,
+            serverIsAdmin = isAdmin,
+            mobileNumber = cleanMobile
+        )
 
         dao.clearAllSessions()
         val entity = UserAccountEntity(
@@ -160,7 +187,9 @@ class LocalLetterRepository(private val dao: LetterDao) {
             isLoggedIn = true,
             createdAtMillis = createdAt,
             remoteUserId = userId.trim(),
-            authToken = authToken.trim()
+            authToken = authToken.trim(),
+            role = resolvedRole,
+            isAdmin = resolvedIsAdmin
         )
         dao.upsertAccount(entity)
         return UserAccount(
@@ -169,7 +198,9 @@ class LocalLetterRepository(private val dao: LetterDao) {
             balanceTsh = entity.balanceTsh,
             createdAtMillis = entity.createdAtMillis,
             remoteUserId = entity.remoteUserId,
-            authToken = entity.authToken
+            authToken = entity.authToken,
+            role = entity.role,
+            isAdmin = entity.isAdmin
         )
     }
 
@@ -199,6 +230,144 @@ class LocalLetterRepository(private val dao: LetterDao) {
         )
         return Result.success(account.balanceTsh + amountTsh)
     }
+
+    suspend fun syncWalletSnapshot(
+        mobileNumber: String,
+        balanceTsh: Long?,
+        transactions: List<WalletTransaction>?,
+        replaceTransactions: Boolean = false
+    ) {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        if (balanceTsh != null) {
+            dao.setBalanceTsh(cleanMobile, balanceTsh)
+        }
+        if (transactions != null) {
+            val entities = transactions.map { tx ->
+                WalletTransactionEntity(
+                    id = tx.id,
+                    mobileNumber = cleanMobile,
+                    amountTsh = tx.amountTsh,
+                    description = tx.description,
+                    createdAtMillis = tx.createdAtMillis
+                )
+            }
+            if (replaceTransactions) {
+                dao.replaceWalletTransactions(cleanMobile, entities)
+            } else if (entities.isNotEmpty()) {
+                dao.insertWalletTransactions(entities)
+            }
+        }
+    }
+
+    suspend fun recordWalletTransaction(tx: WalletTransaction) {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(tx.mobileNumber)
+        dao.insertWalletTransaction(
+            WalletTransactionEntity(
+                id = tx.id,
+                mobileNumber = cleanMobile,
+                amountTsh = tx.amountTsh,
+                description = tx.description,
+                createdAtMillis = tx.createdAtMillis
+            )
+        )
+    }
+
+    suspend fun submitPaymentRequest(
+        account: UserAccount,
+        amountTsh: Long,
+        payerName: String,
+        senderPhoneOrAgent: String
+    ): Result<PaymentRequest> {
+        if (amountTsh < MIN_TOPUP_AMOUNT_TSH || amountTsh > MAX_TOPUP_AMOUNT_TSH) {
+            return Result.failure(IllegalArgumentException("Kiasi cha malipo kiwe kati ya TSh 500 na TSh 10,000,000."))
+        }
+        val cleanPayerName = payerName.trim().take(100)
+        if (cleanPayerName.length < 2) {
+            return Result.failure(IllegalArgumentException("Weka jina ulilotumia kulipia."))
+        }
+        val cleanSender = senderPhoneOrAgent.trim().take(40)
+        val allowedSenderPattern = Regex("^[A-Za-z0-9+\\-\\s/]+$")
+        if (cleanSender.length < 4 || !allowedSenderPattern.matches(cleanSender)) {
+            return Result.failure(IllegalArgumentException("Weka namba sahihi ya simu au wakala."))
+        }
+        val normalizedUserMobile = PasswordHasher.normalizeMobileNumber(account.mobileNumber)
+        val entity = PaymentRequestEntity(
+            id = "pay_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+            userMobile = normalizedUserMobile,
+            userFullName = account.fullName.trim().ifBlank { normalizedUserMobile },
+            userRemoteId = account.remoteUserId.trim(),
+            amountTsh = amountTsh,
+            payerName = cleanPayerName,
+            senderPhoneOrAgent = cleanSender,
+            paymentMethod = "Halotel",
+            status = PaymentRequestStatus.PENDING.name,
+            createdAtMillis = System.currentTimeMillis(),
+            serverSynced = false
+        )
+        dao.insertPaymentRequest(entity)
+        return Result.success(entity.toDomain())
+    }
+
+    suspend fun findPaymentRequest(id: String): PaymentRequest? {
+        return dao.findPaymentRequestById(id)?.toDomain()
+    }
+
+    suspend fun approvePaymentRequest(
+        requestId: String,
+        reviewedBy: String,
+        reviewNote: String,
+        creditLocalBalance: Boolean = true,
+        serverSynced: Boolean = false
+    ): Result<PaymentRequest> {
+        val cleanNote = reviewNote.trim().take(200)
+        val now = System.currentTimeMillis()
+        val approved = dao.approvePaymentRequestAtomically(
+            requestId = requestId,
+            reviewedBy = reviewedBy.trim().ifBlank { "Admin" },
+            reviewNote = cleanNote,
+            reviewedAtMillis = now,
+            creditLocalBalance = creditLocalBalance,
+            serverSynced = serverSynced,
+            txId = "tx_pay_${requestId.takeLast(12)}"
+        ) ?: return Result.failure(IllegalStateException("This payment request has already been processed or could not be found."))
+        return Result.success(approved.toDomain())
+    }
+
+    suspend fun markPaymentRequestServerSynced(requestId: String, synced: Boolean) {
+        dao.markPaymentRequestServerSynced(requestId, synced)
+    }
+
+    suspend fun rejectPaymentRequest(
+        requestId: String,
+        reviewedBy: String,
+        reviewNote: String
+    ): Result<PaymentRequest> {
+        val cleanNote = reviewNote.trim().take(200)
+        val rejected = dao.rejectPaymentRequestAtomically(
+            requestId = requestId,
+            reviewedBy = reviewedBy.trim().ifBlank { "Admin" },
+            reviewNote = cleanNote,
+            reviewedAtMillis = System.currentTimeMillis()
+        ) ?: return Result.failure(IllegalStateException("This payment request has already been processed or could not be found."))
+        return Result.success(rejected.toDomain())
+    }
+
+    private fun PaymentRequestEntity.toDomain(): PaymentRequest = PaymentRequest(
+        id = id,
+        userMobile = userMobile,
+        userFullName = userFullName,
+        userRemoteId = userRemoteId,
+        amountTsh = amountTsh,
+        payerName = payerName,
+        senderPhoneOrAgent = senderPhoneOrAgent,
+        paymentMethod = paymentMethod,
+        status = PaymentRequestStatus.fromStored(status),
+        createdAtMillis = createdAtMillis,
+        reviewedAtMillis = reviewedAtMillis,
+        reviewedBy = reviewedBy,
+        reviewNote = reviewNote,
+        serverSynced = serverSynced
+    )
 
     suspend fun saveProfile(personalInfo: PersonalInfo, professionalInfo: ProfessionalInfo) {
         dao.upsertProfile(

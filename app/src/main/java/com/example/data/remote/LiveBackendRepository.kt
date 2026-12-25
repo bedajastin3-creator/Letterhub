@@ -15,8 +15,11 @@ import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
+import com.example.model.WalletTransaction
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -32,12 +35,23 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "LiveBackendRepository"
 const val JOBSREPORT_BASE_URL = "https://coverletter.jobsreport.online/"
 
+class UnauthorizedAuthException(message: String) : IllegalStateException(message)
+
 data class RemoteAuthResult(
     val userId: String = "",
     val fullName: String = "",
     val mobileNumber: String = "",
+    val email: String = "",
     val balanceTsh: Long? = null,
-    val authToken: String = ""
+    val authToken: String = "",
+    val role: String = "user",
+    val isAdmin: Boolean = false
+)
+
+data class RemoteWalletSnapshot(
+    val balanceTsh: Long? = null,
+    val transactions: List<WalletTransaction> = emptyList(),
+    val message: String = ""
 )
 
 class LiveBackendRepository(
@@ -50,12 +64,18 @@ class LiveBackendRepository(
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
+    private val jsonMapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    )
+
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(65, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .addInterceptor(
             HttpLoggingInterceptor().apply {
+                redactHeader("Authorization")
+                redactHeader("Cookie")
                 level = HttpLoggingInterceptor.Level.BASIC
             }
         )
@@ -69,23 +89,36 @@ class LiveBackendRepository(
         .create(JobsReportApiService::class.java)
 
     suspend fun loginUser(mobileNumber: String, password: String): RemoteAuthResult {
+        val cleanIdentifier = mobileNumber.trim()
         val response = api.loginUser(
             LoginRequest(
-                identifier = mobileNumber.trim(),
+                identifier = cleanIdentifier,
                 password = password
             )
         )
-        val rawSuccess = if (response.isSuccessful) response.body()?.string() else null
         if (!response.isSuccessful) {
-            val err = parseErrorBody(response.errorBody()?.string())
+            val rawErr = response.errorBody()?.string()
+            val err = parseErrorBody(rawErr)
                 ?: "Sign in failed (HTTP ${response.code()})."
             throw IllegalStateException(err)
         }
-        return parseAuthSuccessBody(
+        val rawSuccess = response.body()?.string()
+        val loginParsed = parseAuthSuccessBody(
             rawBody = rawSuccess,
             fallbackName = "",
-            fallbackMobile = mobileNumber.trim()
+            fallbackMobile = cleanIdentifier,
+            headers = response.headers()
         )
+        if (loginParsed.authToken.isBlank()) {
+            // If backend responded 200 without a token or user object, treat as failure with detail.
+            if (loginParsed.userId.isBlank() && loginParsed.fullName.isBlank()) {
+                val hint = parseErrorBody(rawSuccess)
+                    ?: "Login succeeded without a session token. Please try again."
+                throw IllegalStateException(hint)
+            }
+            return loginParsed
+        }
+        return enrichWithCurrentUser(loginParsed)
     }
 
     suspend fun registerUser(
@@ -93,120 +126,543 @@ class LiveBackendRepository(
         mobileNumber: String,
         password: String
     ): RemoteAuthResult {
+        val cleanName = fullName.trim()
+        val cleanMobile = mobileNumber.trim()
         val response = api.registerUser(
             RegisterRequest(
-                name = fullName.trim(),
-                phone = mobileNumber.trim(),
+                name = cleanName,
+                phone = cleanMobile,
                 password = password
             )
         )
-        val rawSuccess = if (response.isSuccessful) response.body()?.string() else null
         if (!response.isSuccessful) {
-            val err = parseErrorBody(response.errorBody()?.string())
+            val rawErr = response.errorBody()?.string()
+            val err = parseErrorBody(rawErr)
                 ?: "Registration failed (HTTP ${response.code()})."
             throw IllegalStateException(err)
         }
-        return parseAuthSuccessBody(
+        val rawSuccess = response.body()?.string()
+        val registerParsed = parseAuthSuccessBody(
             rawBody = rawSuccess,
-            fallbackName = fullName.trim(),
-            fallbackMobile = mobileNumber.trim()
+            fallbackName = cleanName,
+            fallbackMobile = cleanMobile,
+            headers = response.headers()
+        )
+        if (registerParsed.authToken.isNotBlank()) {
+            return enrichWithCurrentUser(registerParsed)
+        }
+        // Auto-login immediately when /register succeeds without returning a bearer token.
+        val autoLogin = runCatching {
+            loginUser(mobileNumber = cleanMobile, password = password)
+        }.getOrNull()
+        return if (autoLogin != null) {
+            autoLogin.copy(
+                userId = autoLogin.userId.ifBlank { registerParsed.userId },
+                fullName = autoLogin.fullName.ifBlank { registerParsed.fullName.ifBlank { cleanName } },
+                mobileNumber = autoLogin.mobileNumber.ifBlank { registerParsed.mobileNumber.ifBlank { cleanMobile } },
+                email = autoLogin.email.ifBlank { registerParsed.email },
+                balanceTsh = autoLogin.balanceTsh ?: registerParsed.balanceTsh
+            )
+        } else {
+            registerParsed
+        }
+    }
+
+    suspend fun fetchCurrentUser(token: String): RemoteAuthResult {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Missing session token.")
+        }
+        val response = api.getCurrentUser(authorization = "Bearer $cleanToken")
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Unable to load profile (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        val rawSuccess = response.body()?.string()
+        val parsed = parseAuthSuccessBody(
+            rawBody = rawSuccess,
+            fallbackName = "",
+            fallbackMobile = "",
+            headers = response.headers()
+        )
+        return parsed.copy(authToken = parsed.authToken.ifBlank { cleanToken })
+    }
+
+    private suspend fun enrichWithCurrentUser(base: RemoteAuthResult): RemoteAuthResult {
+        val token = normalizeBearerToken(base.authToken)
+        if (token.isBlank()) return base
+        return try {
+            val me = fetchCurrentUser(token)
+            mergeAuthResults(base = base, profile = me)
+        } catch (e: UnauthorizedAuthException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Profile fetch /api/auth/user/me failed after auth; continuing with auth payload", e)
+            base.copy(authToken = token)
+        }
+    }
+
+    suspend fun fetchWalletMe(token: String, mobileNumber: String): RemoteWalletSnapshot {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in to view your wallet.")
+        }
+        val response = api.getWalletMe(authorization = "Bearer $cleanToken")
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Unable to load wallet (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseWalletResponseBody(
+            rawBody = response.body()?.string(),
+            mobileNumber = mobileNumber,
+            fallbackIsDebit = false
+        )
+    }
+
+    suspend fun topUpWallet(
+        token: String,
+        mobileNumber: String,
+        amountTsh: Long,
+        description: String? = "Wallet Top-Up"
+    ): RemoteWalletSnapshot {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in to top up your wallet.")
+        }
+        if (amountTsh < 500L || amountTsh > 10_000_000L) {
+            throw IllegalArgumentException("Top-up amount must be between TSh 500 and TSh 10,000,000.")
+        }
+        val response = api.topUpWallet(
+            authorization = "Bearer $cleanToken",
+            request = WalletAmountRequest(amount = amountTsh, description = description?.trim()?.ifBlank { null })
+        )
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Top-up failed (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseWalletResponseBody(
+            rawBody = response.body()?.string(),
+            mobileNumber = mobileNumber,
+            fallbackIsDebit = false
+        )
+    }
+
+    suspend fun deductWallet(
+        token: String,
+        mobileNumber: String,
+        amountTsh: Long,
+        description: String? = "Wallet Deduction"
+    ): RemoteWalletSnapshot {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in to update your wallet.")
+        }
+        if (amountTsh <= 0L || amountTsh > 10_000_000L) {
+            throw IllegalArgumentException("Deduction amount must be between TSh 1 and TSh 10,000,000.")
+        }
+        val response = api.deductWallet(
+            authorization = "Bearer $cleanToken",
+            request = WalletAmountRequest(amount = amountTsh, description = description?.trim()?.ifBlank { null })
+        )
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Balance deduction failed (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseWalletResponseBody(
+            rawBody = response.body()?.string(),
+            mobileNumber = mobileNumber,
+            fallbackIsDebit = true
+        )
+    }
+
+    internal fun parseWalletResponseBody(
+        rawBody: String?,
+        mobileNumber: String,
+        fallbackIsDebit: Boolean = false
+    ): RemoteWalletSnapshot {
+        if (rawBody.isNullOrBlank()) return RemoteWalletSnapshot()
+        val root = runCatching { jsonMapAdapter.fromJson(rawBody) }.getOrNull()
+            ?: return RemoteWalletSnapshot()
+
+        val successValue = root["success"]
+        if (successValue == false || (successValue is String && successValue.equals("false", ignoreCase = true))) {
+            val err = extractErrorFromMap(root)
+            if (err.isNotBlank()) throw IllegalStateException(err)
+        }
+        val topError = asCleanString(root["error"])
+        if (topError.isNotBlank()) {
+            throw IllegalStateException(topError)
+        }
+
+        val dataMap = asMap(root["data"])
+        val walletMap = asMap(root["wallet"])
+            ?: asMap(dataMap?.get("wallet"))
+        val userMap = asMap(root["user"])
+            ?: asMap(dataMap?.get("user"))
+        val balanceContainers = listOfNotNull(walletMap, dataMap, root, userMap)
+
+        val balance = firstBalanceInMaps(
+            balanceContainers,
+            "newBalance", "new_balance", "currentBalance", "current_balance",
+            "balanceTsh", "balance_tsh", "walletBalance", "wallet_balance", "balance"
+        )
+
+        val rawList = extractTransactionsList(listOfNotNull(root, dataMap, walletMap))
+        val parsedTxs = rawList.mapIndexedNotNull { index, item ->
+            val txMap = asMap(item) ?: return@mapIndexedNotNull null
+            val rawAmount = firstBalanceInMaps(
+                listOf(txMap),
+                "amountTsh", "amount_tsh", "amount", "value"
+            ) ?: return@mapIndexedNotNull null
+
+            val typeText = firstNonBlankInMaps(
+                listOf(txMap),
+                "type", "kind", "direction", "action", "txType", "transaction_type"
+            ).lowercase(Locale.US)
+
+            val isDebit = when {
+                rawAmount < 0L -> true
+                typeText.contains("debit") ||
+                    typeText.contains("deduct") ||
+                    typeText.contains("spend") ||
+                    typeText.contains("charge") ||
+                    typeText.contains("payment") ||
+                    typeText.contains("withdraw") ||
+                    typeText == "out" -> true
+                typeText.contains("credit") ||
+                    typeText.contains("topup") ||
+                    typeText.contains("top_up") ||
+                    typeText.contains("top-up") ||
+                    typeText.contains("deposit") ||
+                    typeText.contains("refund") ||
+                    typeText == "in" -> false
+                else -> fallbackIsDebit
+            }
+
+            val absAmount = kotlin.math.abs(rawAmount)
+            val signedAmount = if (isDebit) -absAmount else absAmount
+
+            val desc = firstNonBlankInMaps(
+                listOf(txMap),
+                "description", "note", "reason", "label", "title", "memo", "service"
+            ).ifBlank {
+                if (isDebit) "Balance Deduction" else "Wallet Top-Up"
+            }
+
+            val id = firstNonBlankInMaps(
+                listOf(txMap),
+                "id", "_id", "transactionId", "transaction_id", "reference"
+            ).ifBlank {
+                "srv_tx_${index}_${absAmount}"
+            }
+
+            val createdAt = parseAnyTimestampMillis(
+                txMap["createdAt"]
+                    ?: txMap["created_at"]
+                    ?: txMap["timestamp"]
+                    ?: txMap["date"]
+                    ?: txMap["time"]
+            )
+
+            WalletTransaction(
+                id = id,
+                mobileNumber = mobileNumber,
+                amountTsh = signedAmount,
+                description = desc,
+                createdAtMillis = createdAt,
+                isDebit = isDebit
+            )
+        }.sortedByDescending { it.createdAtMillis }
+
+        val message = firstNonBlankInMaps(listOfNotNull(root, dataMap), "message", "statusMessage")
+        return RemoteWalletSnapshot(
+            balanceTsh = balance,
+            transactions = parsedTxs,
+            message = message
+        )
+    }
+
+    private fun extractTransactionsList(containers: List<Map<String, Any?>>): List<*> {
+        val keys = listOf(
+            "transactions",
+            "recentTransactions",
+            "recent_transactions",
+            "history",
+            "ledger",
+            "items",
+            "records"
+        )
+        for (container in containers) {
+            for (key in keys) {
+                val value = container[key]
+                if (value is List<*>) return value
+            }
+        }
+        return emptyList<Any>()
+    }
+
+    private fun parseAnyTimestampMillis(value: Any?): Long {
+        return when (value) {
+            is Number -> {
+                val num = value.toLong()
+                // Convert Unix seconds to milliseconds when below year ~2001 ms threshold
+                if (num in 1L..99_999_999_999L) num * 1000L else num
+            }
+            is String -> {
+                val trimmed = value.trim()
+                val numeric = trimmed.toLongOrNull()
+                if (numeric != null) {
+                    if (numeric in 1L..99_999_999_999L) numeric * 1000L else numeric
+                } else {
+                    parseIsoMillis(trimmed)
+                }
+            }
+            else -> System.currentTimeMillis()
+        }
+    }
+
+    internal fun mergeAuthResults(base: RemoteAuthResult, profile: RemoteAuthResult): RemoteAuthResult {
+        val mergedRole = when {
+            profile.role.isNotBlank() && !profile.role.equals("user", ignoreCase = true) -> profile.role
+            base.role.isNotBlank() -> base.role
+            else -> "user"
+        }
+        return RemoteAuthResult(
+            userId = profile.userId.ifBlank { base.userId },
+            fullName = profile.fullName.ifBlank { base.fullName },
+            mobileNumber = profile.mobileNumber.ifBlank { base.mobileNumber },
+            email = profile.email.ifBlank { base.email },
+            balanceTsh = profile.balanceTsh ?: base.balanceTsh,
+            authToken = profile.authToken.ifBlank { base.authToken },
+            role = mergedRole,
+            isAdmin = base.isAdmin || profile.isAdmin
         )
     }
 
     internal fun parseAuthSuccessBody(
         rawBody: String?,
         fallbackName: String,
-        fallbackMobile: String
+        fallbackMobile: String,
+        headers: Headers? = null
     ): RemoteAuthResult {
+        val headerToken = extractTokenFromHeaders(headers)
         if (rawBody.isNullOrBlank()) {
             return RemoteAuthResult(
                 fullName = fallbackName,
-                mobileNumber = fallbackMobile
+                mobileNumber = fallbackMobile,
+                authToken = headerToken
             )
         }
-        val root = runCatching {
-            moshi.adapter(RemoteAuthResponseDto::class.java).fromJson(rawBody)
-        }.getOrNull() ?: return RemoteAuthResult(fullName = fallbackName, mobileNumber = fallbackMobile)
 
-        if (root.success == false || !root.error.isNullOrBlank()) {
-            val err = firstNonBlank(root.error, root.message, root.detail)
-            if (err.isNotBlank()) {
-                throw IllegalStateException(err)
-            }
+        val root = runCatching { jsonMapAdapter.fromJson(rawBody) }.getOrNull()
+            ?: return RemoteAuthResult(
+                fullName = fallbackName,
+                mobileNumber = fallbackMobile,
+                authToken = headerToken
+            )
+
+        val successValue = root["success"]
+        if (successValue == false || (successValue is String && successValue.equals("false", ignoreCase = true))) {
+            val err = extractErrorFromMap(root)
+            if (err.isNotBlank()) throw IllegalStateException(err)
+        }
+        val topError = asCleanString(root["error"])
+        if (topError.isNotBlank()) {
+            throw IllegalStateException(topError)
         }
 
-        val dataObj = root.data
-        val userObj = root.user ?: dataObj?.user
-        val walletObj = root.wallet ?: userObj?.wallet ?: dataObj?.wallet
+        val dataMap = asMap(root["data"])
+        val authMap = asMap(root["auth"]) ?: asMap(dataMap?.get("auth"))
+        val sessionMap = asMap(root["session"]) ?: asMap(dataMap?.get("session"))
+        val userMap = asMap(root["user"])
+            ?: asMap(dataMap?.get("user"))
+            ?: asMap(root["profile"])
+            ?: asMap(dataMap?.get("profile"))
+            ?: asMap(root["account"])
+            ?: asMap(dataMap?.get("account"))
+        val walletMap = asMap(root["wallet"])
+            ?: asMap(userMap?.get("wallet"))
+            ?: asMap(dataMap?.get("wallet"))
+            ?: asMap(userMap?.get("account"))
 
-        val token = firstNonBlank(
-            root.token,
-            root.accessToken,
-            root.access_token,
-            root.jwt,
-            dataObj?.token,
-            dataObj?.accessToken,
-            dataObj?.access_token
+        val containers = listOfNotNull(root, dataMap, authMap, sessionMap)
+        val profileContainers = listOfNotNull(userMap, dataMap, root)
+
+        val token = normalizeBearerToken(
+            firstNonBlankInMaps(
+                containers,
+                "token", "accessToken", "access_token", "jwt", "authToken", "auth_token", "sessionToken", "session_token"
+            ).ifBlank { headerToken }
         )
 
-        val userId = firstNonBlank(
-            userObj?.id,
-            userObj?._id,
-            userObj?.userId,
-            userObj?.user_id,
-            dataObj?.id,
-            dataObj?._id,
-            dataObj?.userId,
-            root.userId
+        val userId = firstNonBlankInMaps(
+            profileContainers,
+            "id", "_id", "userId", "user_id"
         )
 
-        val resolvedName = firstNonBlank(
-            userObj?.name,
-            userObj?.fullName,
-            userObj?.full_name,
-            dataObj?.name,
-            dataObj?.fullName,
-            root.name,
-            fallbackName
+        val resolvedName = firstNonBlankInMaps(
+            profileContainers,
+            "name", "fullName", "full_name", "displayName", "display_name"
+        ).ifBlank { fallbackName }
+
+        val resolvedMobile = firstNonBlankInMaps(
+            profileContainers,
+            "phone", "mobileNumber", "mobile_number", "mobile", "phoneNumber", "phone_number", "identifier"
+        ).ifBlank { fallbackMobile }
+
+        val resolvedEmail = firstNonBlankInMaps(
+            profileContainers,
+            "email", "emailAddress", "email_address"
         )
 
-        val resolvedMobile = firstNonBlank(
-            userObj?.phone,
-            userObj?.mobileNumber,
-            userObj?.mobile,
-            userObj?.identifier,
-            dataObj?.phone,
-            dataObj?.mobileNumber,
-            root.phone,
-            fallbackMobile
+        val balanceContainers = listOfNotNull(userMap, walletMap, dataMap, root)
+        val balance = firstBalanceInMaps(
+            balanceContainers,
+            "balanceTsh", "balance_tsh", "balance", "walletBalance", "wallet_balance", "credits", "amount"
         )
 
-        val balance = (
-            userObj?.balanceTsh
-                ?: userObj?.balance_tsh
-                ?: userObj?.balance
-                ?: userObj?.walletBalance
-                ?: userObj?.wallet_balance
-                ?: walletObj?.balanceTsh
-                ?: walletObj?.balance_tsh
-                ?: walletObj?.balance
-                ?: walletObj?.amount
-                ?: dataObj?.balanceTsh
-                ?: dataObj?.balance
-                ?: root.balanceTsh
-                ?: root.balance_tsh
-                ?: root.balance
-                ?: root.walletBalance
-                ?: root.wallet_balance
-            )?.toLong()
+        val resolvedRole = firstNonBlankInMaps(
+            profileContainers,
+            "role", "accountType", "account_type", "userType", "user_type"
+        ).ifBlank { "user" }
+
+        val resolvedIsAdmin = extractBooleanFlag(
+            profileContainers,
+            "isAdmin", "is_admin", "admin", "isSuperAdmin", "is_super_admin"
+        ) || resolvedRole.lowercase(Locale.US) in setOf("admin", "superadmin", "super_admin", "platform_admin", "owner")
 
         return RemoteAuthResult(
             userId = userId,
-            fullName = resolvedName.ifBlank { fallbackName },
-            mobileNumber = resolvedMobile.ifBlank { fallbackMobile },
+            fullName = resolvedName,
+            mobileNumber = resolvedMobile,
+            email = resolvedEmail,
             balanceTsh = balance,
-            authToken = token
+            authToken = token,
+            role = resolvedRole,
+            isAdmin = resolvedIsAdmin
         )
+    }
+
+    private fun extractBooleanFlag(maps: List<Map<String, Any?>>, vararg keys: String): Boolean {
+        for (map in maps) {
+            for (key in keys) {
+                when (val raw = map[key]) {
+                    is Boolean -> if (raw) return true
+                    is Number -> if (raw.toInt() == 1) return true
+                    is String -> if (raw.equals("true", ignoreCase = true) || raw == "1") return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun extractTokenFromHeaders(headers: Headers?): String {
+        if (headers == null) return ""
+        val authHeader = headers["Authorization"] ?: headers["authorization"]
+        if (!authHeader.isNullOrBlank()) {
+            val cleaned = normalizeBearerToken(authHeader)
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        val altHeader = headers["X-Auth-Token"] ?: headers["x-auth-token"] ?: headers["X-Access-Token"]
+        return normalizeBearerToken(altHeader.orEmpty())
+    }
+
+    private fun normalizeBearerToken(raw: String): String {
+        return raw.trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun asMap(value: Any?): Map<String, Any?>? {
+        return value as? Map<String, Any?>
+    }
+
+    private fun asCleanString(value: Any?): String {
+        return when (value) {
+            null -> ""
+            is String -> value.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            is Number -> {
+                val d = value.toDouble()
+                if (d == Math.rint(d) && !d.isInfinite() && !d.isNaN()) {
+                    value.toLong().toString()
+                } else {
+                    value.toString()
+                }
+            }
+            is Boolean -> value.toString()
+            else -> ""
+        }
+    }
+
+    private fun firstNonBlankInMaps(maps: List<Map<String, Any?>>, vararg keys: String): String {
+        for (map in maps) {
+            for (key in keys) {
+                val str = asCleanString(map[key])
+                if (str.isNotBlank()) return str
+            }
+        }
+        return ""
+    }
+
+    private fun firstBalanceInMaps(maps: List<Map<String, Any?>>, vararg keys: String): Long? {
+        for (map in maps) {
+            for (key in keys) {
+                val raw = map[key] ?: continue
+                val parsed = when (raw) {
+                    is Number -> raw.toLong()
+                    is String -> raw.trim().replace(",", "").replace("TSh", "", ignoreCase = true).trim().toDoubleOrNull()?.toLong()
+                    else -> null
+                }
+                if (parsed != null) return parsed
+            }
+        }
+        return null
+    }
+
+    private fun extractErrorFromMap(map: Map<String, Any?>): String {
+        val direct = firstNonBlankInMaps(listOf(map), "error", "message", "detail")
+        if (direct.isNotBlank()) return direct
+        val nestedErr = asMap(map["error"])
+        if (nestedErr != null) {
+            val nestedMsg = firstNonBlankInMaps(listOf(nestedErr), "message", "detail", "code")
+            if (nestedMsg.isNotBlank()) return nestedMsg
+        }
+        val errorsList = map["errors"] as? List<*>
+        val firstErr = errorsList?.firstOrNull()
+        return when (firstErr) {
+            is String -> firstErr.trim()
+            is Map<*, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                firstNonBlankInMaps(listOf(firstErr as Map<String, Any?>), "message", "msg", "detail")
+            }
+            else -> ""
+        }
     }
 
     private fun firstNonBlank(vararg candidates: String?): String {
@@ -615,10 +1071,16 @@ class LiveBackendRepository(
 
     private fun parseErrorBody(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val dto = moshi.adapter(RemoteAuthResponseDto::class.java).fromJson(raw)
-            firstNonBlank(dto?.error, dto?.message, dto?.detail).takeIf { it.isNotBlank() }
+        val trimmed = raw.trim()
+        val fromMap = runCatching {
+            val map = jsonMapAdapter.fromJson(trimmed)
+            if (map != null) extractErrorFromMap(map) else ""
         }.getOrNull()
+        if (!fromMap.isNullOrBlank()) return fromMap
+        if (!trimmed.startsWith("<") && trimmed.length <= 180) {
+            return trimmed
+        }
+        return null
     }
 
     private fun parseIsoMillis(iso: String?): Long {

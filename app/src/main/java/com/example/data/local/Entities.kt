@@ -70,7 +70,9 @@ data class UserAccountEntity(
     val isLoggedIn: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val remoteUserId: String = "",
-    val authToken: String = ""
+    val authToken: String = "",
+    val role: String = "user",
+    val isAdmin: Boolean = false
 )
 
 @Entity(tableName = "wallet_transactions")
@@ -80,4 +82,22 @@ data class WalletTransactionEntity(
     val amountTsh: Long,
     val description: String,
     val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "payment_requests")
+data class PaymentRequestEntity(
+    @PrimaryKey val id: String,
+    val userMobile: String,
+    val userFullName: String,
+    val userRemoteId: String = "",
+    val amountTsh: Long,
+    val payerName: String,
+    val senderPhoneOrAgent: String,
+    val paymentMethod: String = "Halotel",
+    val status: String = "PENDING",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val reviewedAtMillis: Long? = null,
+    val reviewedBy: String = "",
+    val reviewNote: String = "",
+    val serverSynced: Boolean = false
 )

@@ -41,4 +41,15 @@
     <string name="dashboard_cv_coming_soon_title">Create CV — Coming Soon</string>
     <string name="dashboard_cv_coming_soon_body">CV generation is currently under development and will be available in an upcoming update. You can create and export professional application letters now.</string>
     <string name="dashboard_sign_out">Sign Out</string>
+    <string name="topup_plans_heading">Choose Top-Up Plan (From TSh 500)</string>
+    <string name="topup_payment_title">Halotel Payment Instructions</string>
+    <string name="topup_payment_instructions">Lipa au tuma kupitia Halotel 0616069692 jina Jastin Beda kisha subili dk 5 hadi Kumi kuthibitisha Muamala na account yako itasoma kiwango ulicholipia</string>
+    <string name="topup_payer_name_label">Jina ulilotumia kulipia</string>
+    <string name="topup_payer_name_placeholder">Mfano: Juma Hassan</string>
+    <string name="topup_sender_number_label">Namba ya simu / Wakala</string>
+    <string name="topup_sender_number_placeholder">Mfano: 0621123456 au namba ya wakala</string>
+    <string name="topup_submit_button">Submit</string>
+    <string name="topup_pending_heading">Submitted Payment Requests</string>
+    <string name="admin_panel_title">Payment Approvals</string>
+    <string name="admin_panel_subtitle">Platform Admin Panel</string>
 </resources>

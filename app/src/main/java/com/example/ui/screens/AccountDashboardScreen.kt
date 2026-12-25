@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,10 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AssignmentInd
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +48,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,8 +77,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.PasswordHasher
+import com.example.model.DEFAULT_TOPUP_PLANS
+import com.example.model.MIN_TOPUP_AMOUNT_TSH
+import com.example.model.PaymentRequest
+import com.example.model.PaymentRequestStatus
+import com.example.model.TopUpPlan
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
+import com.example.ui.components.TopUpPaymentSheet
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGold
@@ -83,20 +99,34 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val PRESET_TOPUP_AMOUNTS_TSH = listOf(2_000L, 5_000L, 10_000L, 25_000L, 50_000L)
+private val PRESET_DEDUCT_AMOUNTS_TSH = listOf(500L, 1_000L, 2_000L, 5_000L)
 
 @Composable
 fun AccountDashboardScreen(
     account: UserAccount,
     savedLettersCount: Int,
     transactions: List<WalletTransaction>,
-    onTopUpBalance: (Long, (Result<Long>) -> Unit) -> Unit,
+    userPaymentRequests: List<PaymentRequest>,
+    pendingAdminPaymentsCount: Int,
+    isWalletLoading: Boolean,
+    walletError: String?,
+    onRefreshWallet: () -> Unit,
+    onSubmitPaymentRequest: (
+        amountTsh: Long,
+        payerName: String,
+        senderPhoneOrAgent: String,
+        onResult: (Result<PaymentRequest>) -> Unit
+    ) -> Unit,
+    onDeductBalance: (Long, String, (Result<Long>) -> Unit) -> Unit,
+    onOpenAdminPanel: () -> Unit,
     onCreateLetterClick: () -> Unit,
     onOpenSavedLettersClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    var showTopUpDialog by rememberSaveable { mutableStateOf(false) }
+    var showTopUpSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedTopUpAmountTsh by rememberSaveable { mutableLongStateOf(MIN_TOPUP_AMOUNT_TSH) }
+    var showDeductDialog by rememberSaveable { mutableStateOf(false) }
     var showCvComingSoonDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -115,11 +145,73 @@ fun AccountDashboardScreen(
         ) {
             AccountIdentityStrip(account = account)
 
+            if (account.isAdmin) {
+                AdminPaymentsEntryCard(
+                    pendingCount = pendingAdminPaymentsCount,
+                    onClick = onOpenAdminPanel
+                )
+            }
+
             WalletHeroCard(
                 balanceTsh = account.balanceTsh,
                 mobileNumber = account.mobileNumber,
-                onTopUpClick = { showTopUpDialog = true }
+                isWalletLoading = isWalletLoading,
+                onRefreshClick = onRefreshWallet,
+                onTopUpClick = {
+                    selectedTopUpAmountTsh = MIN_TOPUP_AMOUNT_TSH
+                    showTopUpSheet = true
+                },
+                onDeductClick = { showDeductDialog = true }
             )
+
+            if (!walletError.isNullOrBlank()) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wallet_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = "Wallet sync error",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = walletError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onRefreshWallet,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_wallet_retry")
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            TopUpPlansStrip(
+                onSelectPlan = { amount ->
+                    selectedTopUpAmountTsh = amount
+                    showTopUpSheet = true
+                }
+            )
+
+            if (userPaymentRequests.isNotEmpty()) {
+                SubmittedPaymentRequestsCard(requests = userPaymentRequests)
+            }
 
             Text(
                 text = stringResource(R.string.dashboard_services_heading),
@@ -206,20 +298,31 @@ fun AccountDashboardScreen(
                 onClick = onOpenSavedLettersClick
             )
 
-            if (transactions.isNotEmpty()) {
-                RecentTransactionsCard(transactions = transactions)
-            }
+            RecentTransactionsCard(
+                transactions = transactions,
+                isWalletLoading = isWalletLoading,
+                onRefreshClick = onRefreshWallet
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
-    if (showTopUpDialog) {
-        TopUpBalanceDialog(
+    if (showTopUpSheet) {
+        TopUpPaymentSheet(
+            initialAmountTsh = selectedTopUpAmountTsh,
             currentBalanceTsh = account.balanceTsh,
-            onDismiss = { showTopUpDialog = false },
-            onConfirmTopUp = { amount, onComplete ->
-                onTopUpBalance(amount, onComplete)
+            onDismiss = { showTopUpSheet = false },
+            onSubmitPaymentRequest = onSubmitPaymentRequest
+        )
+    }
+
+    if (showDeductDialog) {
+        DeductBalanceDialog(
+            currentBalanceTsh = account.balanceTsh,
+            onDismiss = { showDeductDialog = false },
+            onConfirmDeduct = { amount, reason, onComplete ->
+                onDeductBalance(amount, reason, onComplete)
             }
         )
     }
@@ -343,7 +446,10 @@ private fun AccountIdentityStrip(account: UserAccount) {
 private fun WalletHeroCard(
     balanceTsh: Long,
     mobileNumber: String,
-    onTopUpClick: () -> Unit
+    isWalletLoading: Boolean,
+    onRefreshClick: () -> Unit,
+    onTopUpClick: () -> Unit,
+    onDeductClick: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -389,16 +495,41 @@ private fun WalletHeroCard(
                             color = Color.White.copy(alpha = 0.9f)
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.16f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "TSh Wallet",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "TSh Wallet",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onRefreshClick,
+                            enabled = !isWalletLoading,
+                            modifier = Modifier.testTag("btn_refresh_wallet")
+                        ) {
+                            if (isWalletLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Refresh wallet balance",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -418,28 +549,57 @@ private fun WalletHeroCard(
                     color = Color.White.copy(alpha = 0.8f)
                 )
 
-                Button(
-                    onClick = onTopUpClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = RoyalBlueDark
-                    ),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("btn_topup_balance")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddCircleOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.dashboard_topup_cta),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Button(
+                        onClick = onTopUpClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = RoyalBlueDark
+                        ),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("btn_topup_balance")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Top Up",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onDeductClick,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = Color.White
+                        ),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("btn_deduct_balance")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RemoveCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Deduct",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
         }
@@ -601,62 +761,432 @@ private fun SavedLettersShortcutCard(
 }
 
 @Composable
-private fun RecentTransactionsCard(transactions: List<WalletTransaction>) {
+private fun RecentTransactionsCard(
+    transactions: List<WalletTransaction>,
+    isWalletLoading: Boolean,
+    onRefreshClick: () -> Unit
+) {
     val formatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("card_recent_transactions")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recent Balance Activity",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                TextButton(
+                    onClick = onRefreshClick,
+                    enabled = !isWalletLoading,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (isWalletLoading) "Syncing..." else "Refresh",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+
+            when {
+                isWalletLoading && transactions.isEmpty() -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Loading recent transactions...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                transactions.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountBalanceWallet,
+                            contentDescription = "No transactions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "No wallet transactions yet",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Top-ups and deductions will appear here automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                else -> {
+                    transactions.take(10).forEachIndexed { index, tx ->
+                        if (index > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        }
+                        val accentColor = if (tx.isDebit) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            EmeraldGreen
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (tx.isDebit) {
+                                        Icons.Filled.RemoveCircleOutline
+                                    } else {
+                                        Icons.Filled.CheckCircle
+                                    },
+                                    contentDescription = if (tx.isDebit) "Deduction" else "Top-up",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = tx.description,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = formatter.format(Date(tx.createdAtMillis)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = (if (tx.isDebit) "- " else "+ ") + PasswordHasher.formatTsh(tx.displayAmountTsh),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = accentColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminPaymentsEntryCard(
+    pendingCount: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = RoyalBlueContainer,
+        border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .testTag("card_admin_payments")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .background(RoyalBlue, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AdminPanelSettings,
+                    contentDescription = "Platform Admin Panel",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.admin_panel_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    if (pendingCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AmberGold
+                        ) {
+                            Text(
+                                text = "$pendingCount Pending",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (pendingCount > 0) {
+                        "$pendingCount Halotel payment request(s) waiting for your approval."
+                    } else {
+                        "Open full page to review and approve all user payments."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = "Open payment approvals",
+                tint = RoyalBlue,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopUpPlansStrip(
+    onSelectPlan: (Long) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "Recent Balance Activity",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                text = stringResource(R.string.topup_plans_heading),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "Tap cost",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = RoyalBlue
+            )
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(DEFAULT_TOPUP_PLANS, key = { it.amountTsh }) { plan ->
+                TopUpPlanCard(
+                    plan = plan,
+                    onClick = { onSelectPlan(plan.amountTsh) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopUpPlanCard(
+    plan: TopUpPlan,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (plan.isPopular) RoyalBlueContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (plan.isPopular) 1.5.dp else 1.dp,
+            color = if (plan.isPopular) RoyalBlue else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .width(142.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .testTag("dashboard_plan_${plan.amountTsh}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = plan.title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (plan.isPopular) RoyalBlueDark else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (plan.isPopular) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = RoyalBlue
+                    ) {
+                        Text(
+                            text = "Best",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = PasswordHasher.formatTsh(plan.amountTsh),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            transactions.take(5).forEachIndexed { index, tx ->
+            Text(
+                text = "Tap to pay Halotel",
+                style = MaterialTheme.typography.labelSmall,
+                color = RoyalBlue,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubmittedPaymentRequestsCard(
+    requests: List<PaymentRequest>
+) {
+    val formatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("card_user_payment_requests")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Payments,
+                    contentDescription = "Submitted payments",
+                    tint = RoyalBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.topup_pending_heading),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            requests.take(5).forEachIndexed { index, req ->
                 if (index > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                }
+                val (badgeBg, badgeFg, icon) = when (req.status) {
+                    PaymentRequestStatus.PENDING -> Triple(AmberContainer, OnAmberContainer, Icons.Filled.Schedule)
+                    PaymentRequestStatus.APPROVED -> Triple(EmeraldContainer, OnEmeraldContainer, Icons.Filled.CheckCircle)
+                    PaymentRequestStatus.REJECTED -> Triple(
+                        MaterialTheme.colorScheme.errorContainer,
+                        MaterialTheme.colorScheme.error,
+                        Icons.Filled.Cancel
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "Completed",
-                            tint = EmeraldGreen,
-                            modifier = Modifier.size(18.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${PasswordHasher.formatTsh(req.amountTsh)} • ${req.payerName}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Column {
+                        Text(
+                            text = "${req.senderPhoneOrAgent} • ${formatter.format(Date(req.createdAtMillis))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (req.reviewNote.isNotBlank()) {
                             Text(
-                                text = tx.description,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = formatter.format(Date(tx.createdAtMillis)),
+                                text = "Note: ${req.reviewNote}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Text(
-                        text = "+ ${PasswordHasher.formatTsh(tx.amountTsh)}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = EmeraldGreen
-                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeBg
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = req.status.label,
+                                tint = badgeFg,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = req.status.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = badgeFg
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -665,12 +1195,13 @@ private fun RecentTransactionsCard(transactions: List<WalletTransaction>) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TopUpBalanceDialog(
+private fun DeductBalanceDialog(
     currentBalanceTsh: Long,
     onDismiss: () -> Unit,
-    onConfirmTopUp: (Long, (Result<Long>) -> Unit) -> Unit
+    onConfirmDeduct: (Long, String, (Result<Long>) -> Unit) -> Unit
 ) {
-    var amountInput by rememberSaveable { mutableStateOf("5000") }
+    var amountInput by rememberSaveable { mutableStateOf("1000") }
+    var reasonInput by rememberSaveable { mutableStateOf("Service Usage") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
 
@@ -678,14 +1209,14 @@ private fun TopUpBalanceDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = {
             Text(
-                text = stringResource(R.string.dashboard_topup_cta),
+                text = "Deduct Balance",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Current balance: ${PasswordHasher.formatTsh(currentBalanceTsh)}",
+                    text = "Available balance: ${PasswordHasher.formatTsh(currentBalanceTsh)}",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -694,7 +1225,7 @@ private fun TopUpBalanceDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PRESET_TOPUP_AMOUNTS_TSH.forEach { preset ->
+                    PRESET_DEDUCT_AMOUNTS_TSH.forEach { preset ->
                         val selected = amountInput.trim().toLongOrNull() == preset
                         FilterChip(
                             selected = selected,
@@ -730,15 +1261,12 @@ private fun TopUpBalanceDialog(
                         },
                         placeholder = {
                             Text(
-                                text = "e.g. 10000",
+                                text = "e.g. 1000",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
                             )
                         },
                         prefix = {
-                            Text(
-                                text = "TSh ",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text(text = "TSh ", fontWeight = FontWeight.Bold)
                         },
                         colors = studioTextFieldColors(),
                         singleLine = true,
@@ -747,15 +1275,43 @@ private fun TopUpBalanceDialog(
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("input_topup_amount")
+                            .testTag("input_deduct_amount")
                     )
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Reason (Optional)",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = reasonInput,
+                        onValueChange = { reasonInput = it },
+                        placeholder = {
+                            Text(
+                                text = "e.g. Letter Generation",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
+                            )
+                        },
+                        colors = studioTextFieldColors(),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_deduct_reason")
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         },
@@ -772,24 +1328,32 @@ private fun TopUpBalanceDialog(
             Button(
                 onClick = {
                     val parsed = amountInput.trim().toLongOrNull()
-                    if (parsed == null || parsed < 500L) {
-                        errorMessage = "Enter at least TSh 500."
+                    if (parsed == null || parsed <= 0L) {
+                        errorMessage = "Enter a valid amount greater than TSh 0."
+                        return@Button
+                    }
+                    if (parsed > currentBalanceTsh) {
+                        errorMessage = "Insufficient balance (${PasswordHasher.formatTsh(currentBalanceTsh)} available)."
                         return@Button
                     }
                     isSubmitting = true
-                    onConfirmTopUp(parsed) { result ->
+                    onConfirmDeduct(parsed, reasonInput) { result ->
                         isSubmitting = false
                         result.onSuccess {
                             onDismiss()
                         }.onFailure { err ->
-                            errorMessage = err.message ?: "Top-up failed."
+                            errorMessage = err.message ?: "Deduction failed."
                         }
                     }
                 },
                 enabled = !isSubmitting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = Color.White
+                ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("btn_confirm_topup")
+                    .testTag("btn_confirm_deduct")
             ) {
                 if (isSubmitting) {
                     CircularProgressIndicator(
@@ -799,7 +1363,7 @@ private fun TopUpBalanceDialog(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("Add Balance")
+                Text("Deduct Balance")
             }
         }
     )

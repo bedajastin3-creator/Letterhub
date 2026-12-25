@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -69,11 +70,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.export.PdfLetterExporter
 import com.example.export.SignatureStorage
 import com.example.model.DocumentLayoutConfig
+import com.example.model.PaymentRequestStatus
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.ui.components.SavedLettersSheet
 import com.example.ui.screens.AccountDashboardScreen
+import com.example.ui.screens.AdminPaymentsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.StudioWorkspaceScreen
 import com.example.ui.screens.WizardScreen
@@ -156,12 +159,16 @@ fun LetterHubAppRoot(
 
     val signedInAccount = state.currentAccount
     val isAuthenticated = signedInAccount != null
+    val pendingAdminPaymentsCount = remember(state.allPaymentRequests) {
+        state.allPaymentRequests.count { it.status == PaymentRequestStatus.PENDING }
+    }
 
     BackHandler(
-        enabled = isAuthenticated && (state.showArchiveSheet || state.isInLetterWorkspace)
+        enabled = isAuthenticated && (state.showArchiveSheet || state.isInAdminPanel || state.isInLetterWorkspace)
     ) {
         when {
             state.showArchiveSheet -> viewModel.setArchiveSheetVisible(false)
+            state.isInAdminPanel -> viewModel.closeAdminPanel()
             state.isInStudio -> viewModel.returnToWizardFromStudio()
             state.isInLetterWorkspace && state.activeStep > 0 -> viewModel.previousStep()
             state.isInLetterWorkspace -> viewModel.returnToDashboard()
@@ -183,7 +190,17 @@ fun LetterHubAppRoot(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             navigationIcon = {
-                                if (state.isInLetterWorkspace) {
+                                if (state.isInAdminPanel) {
+                                    IconButton(
+                                        onClick = { viewModel.closeAdminPanel() },
+                                        modifier = Modifier.testTag("nav_back_from_admin")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back to dashboard"
+                                        )
+                                    }
+                                } else if (state.isInLetterWorkspace) {
                                     IconButton(
                                         onClick = {
                                             if (state.isInStudio) {
@@ -224,14 +241,18 @@ fun LetterHubAppRoot(
                             title = {
                                 Column {
                                     Text(
-                                        text = stringResource(R.string.app_name),
+                                        text = if (state.isInAdminPanel) {
+                                            stringResource(R.string.admin_panel_title)
+                                        } else {
+                                            stringResource(R.string.app_name)
+                                        },
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        text = if (state.isInLetterWorkspace) {
-                                            stringResource(R.string.brand_subtitle)
-                                        } else {
-                                            "Account Dashboard"
+                                        text = when {
+                                            state.isInAdminPanel -> stringResource(R.string.admin_panel_subtitle)
+                                            state.isInLetterWorkspace -> stringResource(R.string.brand_subtitle)
+                                            else -> "Account Dashboard"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -239,7 +260,19 @@ fun LetterHubAppRoot(
                                 }
                             },
                             actions = {
-                                if (state.isInLetterWorkspace) {
+                                if (state.isInAdminPanel) {
+                                    IconButton(
+                                        onClick = { viewModel.logoutAccount() },
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .testTag("btn_logout")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = stringResource(R.string.dashboard_sign_out)
+                                        )
+                                    }
+                                } else if (state.isInLetterWorkspace) {
                                     OutlinedButton(
                                         onClick = { viewModel.setArchiveSheetVisible(true) },
                                         modifier = Modifier
@@ -266,6 +299,25 @@ fun LetterHubAppRoot(
                                         )
                                     }
                                 } else {
+                                    if (signedInAccount.isAdmin) {
+                                        IconButton(
+                                            onClick = { viewModel.openAdminPanel() },
+                                            modifier = Modifier.testTag("btn_open_admin_panel")
+                                        ) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (pendingAdminPaymentsCount > 0) {
+                                                        Badge { Text("$pendingAdminPaymentsCount") }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                                    contentDescription = "Admin Payment Approvals"
+                                                )
+                                            }
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { viewModel.setArchiveSheetVisible(true) },
                                         modifier = Modifier.testTag("btn_open_archive")
@@ -332,14 +384,40 @@ fun LetterHubAppRoot(
                     )
                 }
 
+                state.isInAdminPanel && signedInAccount.isAdmin -> {
+                    AdminPaymentsScreen(
+                        adminAccount = signedInAccount,
+                        paymentRequests = state.allPaymentRequests,
+                        isActionBusy = state.isAdminActionBusy,
+                        onApproveRequest = { id, note, onResult ->
+                            viewModel.approvePaymentRequest(id, note, onResult)
+                        },
+                        onRejectRequest = { id, note, onResult ->
+                            viewModel.rejectPaymentRequest(id, note, onResult)
+                        },
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
+                }
+
                 !state.isInLetterWorkspace -> {
                     AccountDashboardScreen(
                         account = signedInAccount,
                         savedLettersCount = savedLetters.size,
                         transactions = state.walletTransactions,
-                        onTopUpBalance = { amount, onResult ->
-                            viewModel.topUpBalance(amount, onResult)
+                        userPaymentRequests = state.userPaymentRequests,
+                        pendingAdminPaymentsCount = pendingAdminPaymentsCount,
+                        isWalletLoading = state.isWalletLoading,
+                        walletError = state.walletError,
+                        onRefreshWallet = { viewModel.refreshWallet(silent = false) },
+                        onSubmitPaymentRequest = { amount, payerName, senderPhoneOrAgent, onResult ->
+                            viewModel.submitPaymentRequest(amount, payerName, senderPhoneOrAgent, onResult)
                         },
+                        onDeductBalance = { amount, reason, onResult ->
+                            viewModel.deductBalance(amount, reason, onResult)
+                        },
+                        onOpenAdminPanel = { viewModel.openAdminPanel() },
                         onCreateLetterClick = { viewModel.openLetterWorkspace() },
                         onOpenSavedLettersClick = { viewModel.setArchiveSheetVisible(true) },
                         modifier = Modifier
