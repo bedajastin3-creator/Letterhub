@@ -52,4 +52,5 @@
     <string name="topup_pending_heading">Submitted Payment Requests</string>
     <string name="admin_panel_title">Payment Approvals</string>
     <string name="admin_panel_subtitle">Platform Admin Panel</string>
+    <string name="preview_swahili_disclaimer">System inaweza kufanya Makosa asa Barua za Kiswahili, edit kabla ya kupakua</string>
 </resources>

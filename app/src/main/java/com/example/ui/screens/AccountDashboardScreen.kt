@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -45,13 +44,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,7 +67,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,7 +82,6 @@ import com.example.model.UserAccount
 import com.example.model.WalletTransaction
 import com.example.model.currentLocalDayKey
 import com.example.ui.components.TopUpPaymentSheet
-import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.EmeraldContainer
@@ -100,8 +94,6 @@ import com.example.ui.theme.RoyalBlueDark
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val PRESET_DEDUCT_AMOUNTS_TSH = listOf(500L, 1_000L, 2_000L, 5_000L)
 
 @Composable
 fun AccountDashboardScreen(
@@ -119,7 +111,6 @@ fun AccountDashboardScreen(
         senderPhoneOrAgent: String,
         onResult: (Result<PaymentRequest>) -> Unit
     ) -> Unit,
-    onDeductBalance: (Long, String, (Result<Long>) -> Unit) -> Unit,
     onOpenAdminPanel: () -> Unit,
     onCreateLetterClick: () -> Unit,
     onOpenSavedLettersClick: () -> Unit,
@@ -130,7 +121,6 @@ fun AccountDashboardScreen(
     val scrollState = rememberScrollState()
     var showTopUpSheet by rememberSaveable { mutableStateOf(false) }
     var selectedTopUpAmountTsh by rememberSaveable { mutableLongStateOf(MIN_TOPUP_AMOUNT_TSH) }
-    var showDeductDialog by rememberSaveable { mutableStateOf(false) }
     var showCvComingSoonDialog by rememberSaveable { mutableStateOf(false) }
     val todayKey = currentLocalDayKey()
     val hasFreeLetterToday = remember(account.lastFreeLetterDate, todayKey) {
@@ -189,8 +179,7 @@ fun AccountDashboardScreen(
                 onTopUpClick = {
                     selectedTopUpAmountTsh = MIN_TOPUP_AMOUNT_TSH
                     showTopUpSheet = true
-                },
-                onDeductClick = { showDeductDialog = true }
+                }
             )
 
             if (!walletError.isNullOrBlank()) {
@@ -347,16 +336,6 @@ fun AccountDashboardScreen(
             currentBalanceTsh = account.balanceTsh,
             onDismiss = { showTopUpSheet = false },
             onSubmitPaymentRequest = onSubmitPaymentRequest
-        )
-    }
-
-    if (showDeductDialog) {
-        DeductBalanceDialog(
-            currentBalanceTsh = account.balanceTsh,
-            onDismiss = { showDeductDialog = false },
-            onConfirmDeduct = { amount, reason, onComplete ->
-                onDeductBalance(amount, reason, onComplete)
-            }
         )
     }
 
@@ -547,8 +526,7 @@ private fun WalletHeroCard(
     mobileNumber: String,
     isWalletLoading: Boolean,
     onRefreshClick: () -> Unit,
-    onTopUpClick: () -> Unit,
-    onDeductClick: () -> Unit
+    onTopUpClick: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -648,57 +626,31 @@ private fun WalletHeroCard(
                     color = Color.White.copy(alpha = 0.8f)
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = onTopUpClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = RoyalBlueDark
+                    ),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_topup_balance")
                 ) {
-                    Button(
-                        onClick = onTopUpClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = RoyalBlueDark
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .testTag("btn_topup_balance")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AddCircleOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                    Icon(
+                        imageVector = Icons.Filled.AddCircleOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.dashboard_topup_cta),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Top Up",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onDeductClick,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color.White
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .testTag("btn_deduct_balance")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.RemoveCircleOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Deduct",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -1477,180 +1429,4 @@ private fun SubmittedPaymentRequestsCard(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DeductBalanceDialog(
-    currentBalanceTsh: Long,
-    onDismiss: () -> Unit,
-    onConfirmDeduct: (Long, String, (Result<Long>) -> Unit) -> Unit
-) {
-    var amountInput by rememberSaveable { mutableStateOf("1000") }
-    var reasonInput by rememberSaveable { mutableStateOf("Service Usage") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isSubmitting by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
-        title = {
-            Text(
-                text = "Deduct Balance",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Available balance: ${PasswordHasher.formatTsh(currentBalanceTsh)}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PRESET_DEDUCT_AMOUNTS_TSH.forEach { preset ->
-                        val selected = amountInput.trim().toLongOrNull() == preset
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                amountInput = preset.toString()
-                                errorMessage = null
-                            },
-                            label = {
-                                Text(
-                                    text = PasswordHasher.formatTsh(preset),
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Amount (TSh)",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = amountInput,
-                        onValueChange = { raw ->
-                            amountInput = raw.filter { it.isDigit() }
-                            errorMessage = null
-                        },
-                        placeholder = {
-                            Text(
-                                text = "e.g. 1000",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
-                            )
-                        },
-                        prefix = {
-                            Text(text = "TSh ", fontWeight = FontWeight.Bold)
-                        },
-                        colors = studioTextFieldColors(),
-                        singleLine = true,
-                        isError = !errorMessage.isNullOrBlank(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input_deduct_amount")
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Reason (Optional)",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = reasonInput,
-                        onValueChange = { reasonInput = it },
-                        placeholder = {
-                            Text(
-                                text = "e.g. Letter Generation",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
-                            )
-                        },
-                        colors = studioTextFieldColors(),
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input_deduct_reason")
-                    )
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cancel")
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val parsed = amountInput.trim().toLongOrNull()
-                    if (parsed == null || parsed <= 0L) {
-                        errorMessage = "Enter a valid amount greater than TSh 0."
-                        return@Button
-                    }
-                    if (parsed > currentBalanceTsh) {
-                        errorMessage = "Insufficient balance (${PasswordHasher.formatTsh(currentBalanceTsh)} available)."
-                        return@Button
-                    }
-                    isSubmitting = true
-                    onConfirmDeduct(parsed, reasonInput) { result ->
-                        isSubmitting = false
-                        result.onSuccess {
-                            onDismiss()
-                        }.onFailure { err ->
-                            errorMessage = err.message ?: "Deduction failed."
-                        }
-                    }
-                },
-                enabled = !isSubmitting,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("btn_confirm_deduct")
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text("Deduct Balance")
-            }
-        }
-    )
 }

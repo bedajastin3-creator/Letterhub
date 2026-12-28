@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.Image
@@ -15,10 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
@@ -26,11 +30,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,7 +48,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,20 +127,31 @@ fun HeroStudioBanner(
         ) {
             Text(
                 text = stringResource(R.string.brand_subtitle).uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.88f)
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp
+                ),
+                color = Color.White.copy(alpha = 0.92f)
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Craft ATS-Ready Job Letters",
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 21.sp,
+                    lineHeight = 26.sp
+                ),
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Regional formatting for East Africa, UK, North America, Gulf & Europe with instant A4 PDF export.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                ),
+                color = Color.White.copy(alpha = 0.92f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -197,7 +219,10 @@ fun WizardStepperBar(
                         } else {
                             Text(
                                 text = "${index + 1}",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.5.sp
+                                ),
                                 color = badgeTextColor
                             )
                         }
@@ -205,8 +230,11 @@ fun WizardStepperBar(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            letterSpacing = 0.2.sp
+                        ),
+                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Bold,
                         color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -222,12 +250,12 @@ fun WizardStepperBar(
 fun studioTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedTextColor = MaterialTheme.colorScheme.onSurface,
     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
-    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f),
     focusedContainerColor = MaterialTheme.colorScheme.surface,
-    unfocusedContainerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
     focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -302,8 +330,9 @@ fun LabeledTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.15).sp
                 ),
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -311,14 +340,14 @@ fun LabeledTextField(
                 Text(
                     text = " *",
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.5.sp
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.5.sp
                     ),
                     color = MaterialTheme.colorScheme.error
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -326,13 +355,15 @@ fun LabeledTextField(
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Normal
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 )
             },
             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
+                lineHeight = 22.sp,
                 color = MaterialTheme.colorScheme.onSurface
             ),
             colors = studioTextFieldColors(),
@@ -346,7 +377,7 @@ fun LabeledTextField(
             keyboardActions = KeyboardActions(
                 onNext = { focusManager.moveFocus(FocusDirection.Down) }
             ),
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { isFocused = it.isFocused }
@@ -356,7 +387,7 @@ fun LabeledTextField(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = errorMessage,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.error
             )
         }
@@ -401,8 +432,8 @@ fun SignatureSectionCard(
         Text(
             text = "Letter Signature (Optional)",
             style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.5.sp
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp
             ),
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -413,16 +444,20 @@ fun SignatureSectionCard(
             placeholder = {
                 Text(
                     text = "e.g. J. Beda",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 )
             },
             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
                 color = MaterialTheme.colorScheme.onSurface
             ),
             colors = studioTextFieldColors(),
             singleLine = true,
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { isFocused = it.isFocused }
@@ -682,3 +717,373 @@ fun SkillChipsPreview(skillsText: String) {
         }
     }
 }
+
+/**
+ * All 31 official regions of Tanzania (26 Mainland + 5 Zanzibar).
+ */
+val TANZANIA_REGIONS: List<String> = listOf(
+    "Arusha",
+    "Dar es Salaam",
+    "Dodoma",
+    "Geita",
+    "Iringa",
+    "Kagera",
+    "Katavi",
+    "Kigoma",
+    "Kilimanjaro",
+    "Lindi",
+    "Manyara",
+    "Mara",
+    "Mbeya",
+    "Morogoro",
+    "Mtwara",
+    "Mwanza",
+    "Njombe",
+    "Pwani",
+    "Rukwa",
+    "Ruvuma",
+    "Shinyanga",
+    "Simiyu",
+    "Singida",
+    "Songwe",
+    "Tabora",
+    "Tanga",
+    "Kaskazini Pemba",
+    "Kusini Pemba",
+    "Kaskazini Unguja",
+    "Kusini Unguja",
+    "Mjini Magharibi"
+)
+
+private val TANZANIA_REGION_ALIASES: Map<String, String> = mapOf(
+    "Pwani" to "Coast Pwani",
+    "Kaskazini Pemba" to "Pemba North Kaskazini Pemba",
+    "Kusini Pemba" to "Pemba South Kusini Pemba",
+    "Kaskazini Unguja" to "Unguja North Kaskazini Unguja Zanzibar",
+    "Kusini Unguja" to "Unguja South Kusini Unguja Zanzibar",
+    "Mjini Magharibi" to "Zanzibar Urban West Mjini Magharibi"
+)
+
+/**
+ * Splits a stored companyAddress string into (poBox, region) when it contains a Tanzania region.
+ */
+fun splitCompanyAddress(rawAddress: String): Pair<String, String> {
+    val trimmed = rawAddress.trim()
+    if (trimmed.isBlank()) return "" to ""
+    val normalized = trimmed.replace(Regex(",?\\s*Tanzania\\s*$", RegexOption.IGNORE_CASE), "").trim()
+    val matchedRegion = TANZANIA_REGIONS.firstOrNull { region ->
+        Regex("(^|,\\s*)${Regex.escape(region)}(\\s*,|$)", RegexOption.IGNORE_CASE)
+            .containsMatchIn(normalized)
+    }
+    if (matchedRegion == null) {
+        return normalized to ""
+    }
+    val poBox = normalized
+        .replace(Regex(",?\\s*${Regex.escape(matchedRegion)}\\s*,?", RegexOption.IGNORE_CASE), " ")
+        .trim()
+        .trim(',')
+        .trim()
+    return poBox to matchedRegion
+}
+
+fun combineCompanyAddress(poBox: String, region: String): String {
+    val cleanBox = poBox.trim().trim(',')
+    val cleanRegion = region.trim().trim(',')
+    return when {
+        cleanBox.isNotBlank() && cleanRegion.isNotBlank() -> "$cleanBox, $cleanRegion"
+        cleanBox.isNotBlank() -> cleanBox
+        cleanRegion.isNotBlank() -> cleanRegion
+        else -> ""
+    }
+}
+
+@Composable
+fun SearchableTanzaniaRegionField(
+    label: String,
+    selectedRegion: String,
+    placeholder: String,
+    onRegionSelected: (String) -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    var showPicker by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                letterSpacing = (-0.15).sp
+            ),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (selectedRegion.isNotBlank()) {
+                MaterialTheme.colorScheme.surface
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+            },
+            border = BorderStroke(
+                width = if (selectedRegion.isNotBlank()) 1.5.dp else 1.dp,
+                color = if (selectedRegion.isNotBlank()) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { showPicker = true }
+                .testTag(testTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint = if (selectedRegion.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = selectedRegion.ifBlank { placeholder },
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (selectedRegion.isNotBlank()) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 15.sp
+                        ),
+                        color = if (selectedRegion.isNotBlank()) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = "Select Tanzania region",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+
+    if (showPicker) {
+        TanzaniaRegionPickerDialog(
+            selectedRegion = selectedRegion,
+            onDismiss = { showPicker = false },
+            onSelectRegion = { region ->
+                onRegionSelected(region)
+                showPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun TanzaniaRegionPickerDialog(
+    selectedRegion: String,
+    onDismiss: () -> Unit,
+    onSelectRegion: (String) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredRegions = remember(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) {
+            TANZANIA_REGIONS
+        } else {
+            TANZANIA_REGIONS.filter { region ->
+                val alias = TANZANIA_REGION_ALIASES[region].orEmpty()
+                region.lowercase().contains(q) || alias.lowercase().contains(q)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("dialog_tanzania_regions"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Chagua Mkoa / Select Region",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                )
+                Text(
+                    text = "Mikoa yote 31 ya Tanzania",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = "Tafuta mkoa... (Search region)",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Search regions"
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear search"
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    colors = studioTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_search_region")
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (filteredRegions.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Hakuna mkoa uliofanana na \"$searchQuery\"",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (searchQuery.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { onSelectRegion(searchQuery.trim()) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "Tumia \"${searchQuery.trim()}\"",
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(filteredRegions, key = { it }) { region ->
+                            val isSelected = region.equals(selectedRegion, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectRegion(region) }
+                                    .testTag("region_option_${region.replace(" ", "_").lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = region,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (selectedRegion.isNotBlank()) {
+                TextButton(
+                    onClick = { onSelectRegion("") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Clear", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Close", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    )
+}
+

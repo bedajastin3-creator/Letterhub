@@ -4,50 +4,49 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.WorkOutline
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,15 +57,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.ai.LetterParser
+import com.example.R
 import com.example.export.PdfLetterExporter
 import com.example.model.EditableLetterFields
 import com.example.model.GeneratedLetterPackage
-import com.example.ui.components.AtsInsightsPanel
+import com.example.model.QUICK_EDIT_WINDOW_MS
+import com.example.model.formatPoBoxForLanguage
+import com.example.model.isQuickEditAllowed
+import com.example.model.localizeJobInfoForLanguage
+import com.example.model.localizePersonalInfoForLanguage
 import com.example.ui.components.LetterPreviewSheet
 import com.example.ui.components.rememberKeyboardVisibilityTrigger
 import com.example.ui.components.studioTextFieldColors
@@ -74,228 +78,126 @@ import com.example.ui.theme.EmeraldGreen
 import com.example.ui.viewmodel.LetterStudioUiState
 import com.example.ui.viewmodel.LetterStudioViewModel
 import com.example.ui.viewmodel.StudioTab
+import kotlinx.coroutines.delay
 
 @Composable
 fun StudioWorkspaceScreen(
     state: LetterStudioUiState,
     pkg: GeneratedLetterPackage,
     viewModel: LetterStudioViewModel,
-    onSavePdfClick: (letterText: String, isApplicationLetter: Boolean) -> Unit,
-    onSharePdfClick: (letterText: String, isApplicationLetter: Boolean) -> Unit,
-    onPrintClick: (letterText: String, title: String) -> Unit,
-    onCopyTextClick: (letterText: String) -> Unit,
+    isDownloadingPdf: Boolean,
+    onDownloadPdfClick: (letterText: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var confirmNewDraft by remember { mutableStateOf(false) }
     var confirmRestoreDraft by remember { mutableStateOf(false) }
+    var nowMillis by remember(pkg.id, pkg.createdAtMillis) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
 
-    val activeIsApplication = state.activeTab != StudioTab.COVER
-    val activeText = if (activeIsApplication) state.editedApplicationText else state.editedCoverText
+    // Ensure the active tab stays on APPLICATION (Cover and ATS Score tabs are hidden).
+    LaunchedEffect(state.activeTab) {
+        if (state.activeTab != StudioTab.APPLICATION) {
+            viewModel.selectStudioTab(StudioTab.APPLICATION)
+        }
+    }
 
-    BoxWithConstraints(
+    // Automatically hide Quick Edit the moment 1 hour passes since letter creation.
+    LaunchedEffect(pkg.id, pkg.createdAtMillis) {
+        val remaining = (pkg.createdAtMillis + QUICK_EDIT_WINDOW_MS) - System.currentTimeMillis()
+        if (remaining > 0L) {
+            delay(remaining + 250L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+
+    val canQuickEdit = isQuickEditAllowed(pkg.createdAtMillis, nowMillis)
+    val showEditMode = canQuickEdit && state.isEditing
+    val activeText = formatPoBoxForLanguage(state.editedApplicationText, pkg.targetLanguage)
+    val previewPersonalInfo = remember(state.personalInfo, pkg.targetLanguage) {
+        localizePersonalInfoForLanguage(state.personalInfo, pkg.targetLanguage)
+    }
+    val previewJobInfo = remember(pkg.jobInfo, pkg.targetLanguage) {
+        localizeJobInfoForLanguage(pkg.jobInfo, pkg.targetLanguage)
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val isExpanded = maxWidth >= 840.dp
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 820.dp)
+        ) {
+            PreviewNoticeBanner()
 
-        if (isExpanded) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(340.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    AtsInsightsPanel(analysis = pkg.atsAnalysis)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(16.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { confirmNewDraft = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_new_draft")
-                        ) {
-                            Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Draft Another Letter")
-                        }
-                    }
-                }
+            RegionalIntelligenceBanner(pkg = pkg)
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    RegionalIntelligenceBanner(pkg = pkg)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        DocumentTabSelector(
-                            activeTab = if (state.activeTab == StudioTab.ATS_INSIGHTS) StudioTab.APPLICATION else state.activeTab,
-                            includeAtsTab = false,
-                            onSelectTab = { viewModel.selectStudioTab(it) }
-                        )
-                        DocumentActionBar(
-                            isEditing = state.isEditing,
-                            onToggleEdit = { viewModel.toggleEditMode() },
-                            onRestoreOriginal = { confirmRestoreDraft = true },
-                            onCopy = {
-                                onCopyTextClick(
-                                    LetterParser.toPlainReadableText(
-                                        rawLetter = activeText,
-                                        personalInfo = state.personalInfo,
-                                        professionalInfo = state.professionalInfo,
-                                        regionalStandard = pkg.regionalStandard,
-                                        jobInfo = pkg.jobInfo
-                                    )
-                                )
-                            },
-                            onSavePdf = { onSavePdfClick(activeText, activeIsApplication) },
-                            onSharePdf = { onSharePdfClick(activeText, activeIsApplication) },
-                            onPrint = { onPrintClick(activeText, "${pkg.jobInfo.companyName}_${pkg.jobInfo.jobTitle}") }
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    DocumentStandardStrip(
-                        state = state,
-                        pkg = pkg,
-                        activeText = activeText,
-                        onCondenseOnePage = { viewModel.condenseCurrentLetterToOnePage() }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    DocumentBodyArea(
-                        state = state,
-                        pkg = pkg,
-                        activeText = activeText,
-                        onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
-                    )
-                    Spacer(modifier = Modifier.height(if (state.isEditing) 72.dp else 24.dp))
-                }
-            }
-        } else {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                RegionalIntelligenceBanner(pkg = pkg)
+                DocumentActionBar(
+                    isDownloadingPdf = isDownloadingPdf,
+                    showQuickEdit = canQuickEdit,
+                    isEditing = showEditMode,
+                    onDownloadPdf = { onDownloadPdfClick(activeText) },
+                    onToggleEdit = { viewModel.toggleEditMode() },
+                    onRestoreOriginal = { confirmRestoreDraft = true }
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                Column(
+            DocumentStandardStrip(
+                state = state.copy(personalInfo = previewPersonalInfo),
+                pkg = pkg.copy(personalInfo = previewPersonalInfo, jobInfo = previewJobInfo),
+                activeText = activeText,
+                onCondenseOnePage = { viewModel.condenseCurrentLetterToOnePage() }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            DocumentBodyArea(
+                state = (if (showEditMode) state else state.copy(isEditing = false))
+                    .copy(personalInfo = previewPersonalInfo),
+                pkg = pkg.copy(personalInfo = previewPersonalInfo, jobInfo = previewJobInfo),
+                activeText = activeText,
+                onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { confirmNewDraft = true },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .heightIn(min = 50.dp)
+                        .testTag("btn_new_draft_bottom")
                 ) {
-                    DocumentTabSelector(
-                        activeTab = state.activeTab,
-                        includeAtsTab = true,
-                        onSelectTab = { viewModel.selectStudioTab(it) }
+                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Draft Another Letter",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                if (state.activeTab == StudioTab.ATS_INSIGHTS) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    AtsInsightsPanel(analysis = pkg.atsAnalysis)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { confirmNewDraft = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_new_draft")
-                        ) {
-                            Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Draft Another Letter")
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        DocumentActionBar(
-                            isEditing = state.isEditing,
-                            onToggleEdit = { viewModel.toggleEditMode() },
-                            onRestoreOriginal = { confirmRestoreDraft = true },
-                            onCopy = {
-                                onCopyTextClick(
-                                    LetterParser.toPlainReadableText(
-                                        rawLetter = activeText,
-                                        personalInfo = state.personalInfo,
-                                        professionalInfo = state.professionalInfo,
-                                        regionalStandard = pkg.regionalStandard,
-                                        jobInfo = pkg.jobInfo
-                                    )
-                                )
-                            },
-                            onSavePdf = { onSavePdfClick(activeText, activeIsApplication) },
-                            onSharePdf = { onSharePdfClick(activeText, activeIsApplication) },
-                            onPrint = { onPrintClick(activeText, "${pkg.jobInfo.companyName}_${pkg.jobInfo.jobTitle}") }
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                    DocumentStandardStrip(
-                        state = state,
-                        pkg = pkg,
-                        activeText = activeText,
-                        onCondenseOnePage = { viewModel.condenseCurrentLetterToOnePage() }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    DocumentBodyArea(
-                        state = state,
-                        pkg = pkg,
-                        activeText = activeText,
-                        onUpdateEditableFields = { transform -> viewModel.updateEditableFields(transform) }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { confirmNewDraft = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_new_draft_bottom")
-                        ) {
-                            Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Draft Another Letter")
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(if (state.isEditing) 72.dp else 24.dp))
             }
+
+            Spacer(modifier = Modifier.height(if (showEditMode) 72.dp else 24.dp))
         }
     }
 
@@ -339,6 +241,44 @@ fun StudioWorkspaceScreen(
 }
 
 @Composable
+private fun PreviewNoticeBanner() {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("preview_swahili_notice_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = "Tahadhari",
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.preview_swahili_disclaimer),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                ),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun RegionalIntelligenceBanner(pkg: GeneratedLetterPackage) {
     Column(
         modifier = Modifier
@@ -374,119 +314,93 @@ private fun RegionalIntelligenceBanner(pkg: GeneratedLetterPackage) {
 }
 
 @Composable
-private fun DocumentTabSelector(
-    activeTab: StudioTab,
-    includeAtsTab: Boolean,
-    onSelectTab: (StudioTab) -> Unit
-) {
-    val tabs = if (includeAtsTab) {
-        listOf(
-            StudioTab.APPLICATION to ("Application" to Icons.Filled.Description),
-            StudioTab.COVER to ("Cover" to Icons.Filled.WorkOutline),
-            StudioTab.ATS_INSIGHTS to ("ATS Score" to Icons.Filled.Analytics)
-        )
-    } else {
-        listOf(
-            StudioTab.APPLICATION to ("Application Letter" to Icons.Filled.Description),
-            StudioTab.COVER to ("Cover Letter" to Icons.Filled.WorkOutline)
-        )
-    }
-
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        tabs.forEachIndexed { index, (tab, meta) ->
-            val (label, icon) = meta
-            SegmentedButton(
-                selected = activeTab == tab,
-                onClick = { onSelectTab(tab) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                icon = {
-                    SegmentedButtonDefaults.Icon(active = activeTab == tab) {
-                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                modifier = Modifier.testTag("studio_tab_${tab.name}")
-            ) {
-                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
 private fun DocumentActionBar(
+    isDownloadingPdf: Boolean,
+    showQuickEdit: Boolean,
     isEditing: Boolean,
+    onDownloadPdf: () -> Unit,
     onToggleEdit: () -> Unit,
-    onRestoreOriginal: () -> Unit,
-    onCopy: () -> Unit,
-    onSavePdf: () -> Unit,
-    onSharePdf: () -> Unit,
-    onPrint: () -> Unit
+    onRestoreOriginal: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Button(
-            onClick = onSavePdf,
-            modifier = Modifier.testTag("btn_save_pdf")
+            onClick = onDownloadPdf,
+            enabled = !isDownloadingPdf,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 50.dp)
+                .testTag("btn_download_pdf")
         ) {
-            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Save PDF")
-        }
-
-        OutlinedButton(
-            onClick = onSharePdf,
-            modifier = Modifier.testTag("btn_share_pdf")
-        ) {
-            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(17.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Share")
-        }
-
-        OutlinedButton(
-            onClick = onPrint,
-            modifier = Modifier.testTag("btn_print_pdf")
-        ) {
-            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(17.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Print")
-        }
-
-        OutlinedButton(
-            onClick = onToggleEdit,
-            modifier = Modifier.testTag("btn_toggle_edit")
-        ) {
-            Icon(
-                imageVector = if (isEditing) Icons.Filled.Visibility else Icons.Filled.Edit,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isEditing) "Save & Preview" else "Quick Edit")
-        }
-
-        if (isEditing) {
-            OutlinedButton(
-                onClick = onRestoreOriginal,
-                modifier = Modifier.testTag("btn_restore_original")
-            ) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Restore Draft")
+            if (isDownloadingPdf) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Inapakua...",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.5.sp
+                    )
+                )
+            } else {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(19.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Pakua Barua",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.5.sp
+                    )
+                )
             }
         }
 
+        if (showQuickEdit) {
+            OutlinedButton(
+                onClick = onToggleEdit,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 50.dp)
+                    .testTag("btn_toggle_edit")
+            ) {
+                Icon(
+                    imageVector = if (isEditing) Icons.Filled.Visibility else Icons.Filled.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isEditing) "Save & Preview" else "Quick Edit",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                )
+            }
+        }
+    }
+
+    if (showQuickEdit && isEditing) {
+        Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
-            onClick = onCopy,
-            modifier = Modifier.testTag("btn_copy_text")
+            onClick = onRestoreOriginal,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("btn_restore_original")
         ) {
-            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(17.dp))
+            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Copy")
+            Text(
+                text = "Restore Draft",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
         }
     }
 }

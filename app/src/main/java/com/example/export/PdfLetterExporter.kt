@@ -1,5 +1,6 @@
 package com.example.export
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -8,9 +9,12 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
@@ -70,6 +74,60 @@ object PdfLetterExporter {
             } ?: return false
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Automatically saves the PDF directly into the device Downloads folder
+     * without launching a file picker or requesting broad storage permissions.
+     */
+    fun savePdfToDownloads(
+        context: Context,
+        fileName: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        letterText: String,
+        standard: RegionalStandard,
+        layoutConfig: DocumentLayoutConfig,
+        jobInfo: JobInfo = JobInfo()
+    ): Result<String> = runCatching {
+        val bytes = buildPdfBytes(context, personalInfo, professionalInfo, letterText, standard, layoutConfig, jobInfo)
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+            .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                ?: error("Could not create download entry")
+            try {
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: error("Could not open download output stream")
+                contentValues.clear()
+                contentValues.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(itemUri, contentValues, null, null)
+            } catch (e: Exception) {
+                resolver.delete(itemUri, null, null)
+                throw e
+            }
+            safeName
+        } else {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: File(context.filesDir, "downloads")
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, safeName)
+            FileOutputStream(target).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            safeName
+        }
     }
 
     fun createShareablePdfUri(

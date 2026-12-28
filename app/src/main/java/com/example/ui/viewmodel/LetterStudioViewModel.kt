@@ -1213,6 +1213,15 @@ class LetterStudioViewModel @JvmOverloads constructor(
             }
         } else {
             val pkg = current.currentPackage
+            if (pkg != null && !com.example.model.isQuickEditAllowed(pkg.createdAtMillis)) {
+                _uiState.update {
+                    it.copy(
+                        isEditing = false,
+                        snackbarMessage = "Muda wa Quick Edit (saa 1) umeisha kwa barua hii."
+                    )
+                }
+                return
+            }
             val activeRaw = if (current.activeTab == StudioTab.COVER) {
                 current.editedCoverText
             } else {

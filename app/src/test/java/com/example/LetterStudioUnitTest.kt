@@ -622,4 +622,99 @@ class LetterStudioUnitTest {
         assertFalse(usedFundedAccount.hasFreeLetterAvailableToday(today))
         assertTrue(usedFundedAccount.canCreateLetterToday(today))
     }
+
+    @Test
+    fun `all 31 Tanzania regions are listed and address helpers split and combine accurately`() {
+        val regions = com.example.ui.components.TANZANIA_REGIONS
+        assertEquals(31, regions.size)
+        assertEquals(31, regions.distinct().size)
+        assertTrue(regions.contains("Dar es Salaam"))
+        assertTrue(regions.contains("Dodoma"))
+        assertTrue(regions.contains("Kilimanjaro"))
+        assertTrue(regions.contains("Songwe"))
+        assertTrue(regions.contains("Mjini Magharibi"))
+        assertTrue(regions.contains("Kaskazini Pemba"))
+
+        assertEquals(
+            "P.O. Box 1414" to "Dar es Salaam",
+            com.example.ui.components.splitCompanyAddress("P.O. Box 1414, Dar es Salaam, Tanzania")
+        )
+        assertEquals(
+            "P.o.Box 1244" to "Kilimanjaro",
+            com.example.ui.components.splitCompanyAddress("P.o.Box 1244, Kilimanjaro")
+        )
+        assertEquals(
+            "S.L.P 1231, Dodoma",
+            com.example.ui.components.combineCompanyAddress("S.L.P 1231", "Dodoma")
+        )
+        assertEquals(
+            "Arusha",
+            com.example.ui.components.combineCompanyAddress("", "Arusha")
+        )
+    }
+
+    @Test
+    fun `quick edit is allowed only within one hour of letter creation`() {
+        assertEquals(3_600_000L, com.example.model.QUICK_EDIT_WINDOW_MS)
+        val createdAt = 1_700_000_000_000L
+
+        // At creation time (0 min) -> allowed
+        assertTrue(com.example.model.isQuickEditAllowed(createdAt, createdAt))
+        // 59 minutes 59 seconds later -> allowed
+        assertTrue(com.example.model.isQuickEditAllowed(createdAt, createdAt + 3_599_000L))
+        // Exactly 1 hour later -> hidden/expired
+        assertFalse(com.example.model.isQuickEditAllowed(createdAt, createdAt + 3_600_000L))
+        // 2 hours later -> hidden/expired
+        assertFalse(com.example.model.isQuickEditAllowed(createdAt, createdAt + 7_200_000L))
+    }
+
+    @Test
+    fun `swahili language uses Kiswahili and Kingereza labels converts PO Box to SLP and suggests Swahili job titles`() {
+        assertEquals("Kiswahili", TargetLanguage.SWAHILI.label)
+        assertEquals("Kingereza", TargetLanguage.ENGLISH.label)
+
+        // All P.O. Box variants convert to S.L.P in Swahili
+        assertEquals(
+            "S.L.P 1414, Dar es Salaam",
+            com.example.model.formatPoBoxForLanguage("P.O. Box 1414, Dar es Salaam", TargetLanguage.SWAHILI)
+        )
+        assertEquals(
+            "S.L.P 1231\nDodoma",
+            com.example.model.formatPoBoxForLanguage("P.o.Box 1231\nDodoma", TargetLanguage.SWAHILI)
+        )
+        assertEquals(
+            "S.L.P 9213",
+            com.example.model.formatPoBoxForLanguage("PO Box 9213", TargetLanguage.SWAHILI)
+        )
+        assertEquals(
+            "S.L.P 500",
+            com.example.model.formatPoBoxForLanguage("P.Box 500", TargetLanguage.SWAHILI)
+        )
+        // English leaves P.O. Box untouched
+        assertEquals(
+            "P.O. Box 1414, Dar es Salaam",
+            com.example.model.formatPoBoxForLanguage("P.O. Box 1414, Dar es Salaam", TargetLanguage.ENGLISH)
+        )
+
+        val personal = PersonalInfo(fullName = "Amina Ali", address = "P.O. Box 1231, Dodoma")
+        val job = JobInfo(jobTitle = "Accountant", companyAddress = "P.o.Box 1414, Dar es Salaam")
+        assertEquals(
+            "S.L.P 1231, Dodoma",
+            com.example.model.localizePersonalInfoForLanguage(personal, TargetLanguage.SWAHILI).address
+        )
+        assertEquals(
+            "S.L.P 1414, Dar es Salaam",
+            com.example.model.localizeJobInfoForLanguage(job, TargetLanguage.SWAHILI).companyAddress
+        )
+        assertEquals(
+            "P.O. Box 1231, Dodoma",
+            com.example.model.localizePersonalInfoForLanguage(personal, TargetLanguage.ENGLISH).address
+        )
+
+        // Swahili job title suggestions
+        assertEquals("Mhasibu", com.example.model.suggestSwahiliJobTitle("Accountant"))
+        assertEquals("Mwalimu", com.example.model.suggestSwahiliJobTitle("teacher"))
+        assertEquals("Dereva", com.example.model.suggestSwahiliJobTitle("Driver"))
+        assertEquals("Afisa Mauzo", com.example.model.suggestSwahiliJobTitle("Sales Officer"))
+    }
 }

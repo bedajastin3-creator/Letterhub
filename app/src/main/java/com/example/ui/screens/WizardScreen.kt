@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,9 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,16 +63,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
 import com.example.model.ExperienceMatchType
+import com.example.model.TargetLanguage
+import com.example.model.suggestSwahiliJobTitle
 import com.example.ui.components.CountryGridSelector
 import com.example.ui.components.HeroStudioBanner
 import com.example.ui.components.LabeledTextField
 import com.example.ui.components.LanguageSelectorRow
 import com.example.ui.components.RecruitmentCoachCard
+import com.example.ui.components.SearchableTanzaniaRegionField
 import com.example.ui.components.SignatureSectionCard
 import com.example.ui.components.SkillChipsPreview
 import com.example.ui.components.WizardStepperBar
+import com.example.ui.components.combineCompanyAddress
 import com.example.ui.components.rememberKeyboardVisibilityTrigger
+import com.example.ui.components.splitCompanyAddress
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.viewmodel.LetterStudioUiState
@@ -87,7 +97,10 @@ private val EDUCATION_LEVELS = listOf(
     "Postgraduate Diploma",
     "Advanced Diploma",
     "Ordinary Diploma",
-    "Professional Certificate"
+    "Professional Certificate",
+    "Form 6",
+    "Form 4",
+    "Darasa la 7"
 )
 
 @Composable
@@ -238,34 +251,63 @@ private fun FlatStepSectionShell(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(MaterialTheme.colorScheme.primary)
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Column {
-                    Text(text = title, style = MaterialTheme.typography.titleLarge)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            RoundedCornerShape(12.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 20.sp,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                     )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
             content()
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(thickness = 1.5.dp, color = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -275,16 +317,28 @@ private fun StepProfileSection(
     viewModel: LetterStudioViewModel,
     onPickSignatureImage: () -> Unit
 ) {
+    // Keep P.O. Box and Location (Region) synchronized with personalInfo.address
+    var personalPoBox by remember { mutableStateOf("") }
+    var personalRegion by remember { mutableStateOf("") }
+    var lastSyncedPersonalAddress by remember { mutableStateOf<String?>(null) }
+
+    if (lastSyncedPersonalAddress != state.personalInfo.address) {
+        val (parsedBox, parsedRegion) = splitCompanyAddress(state.personalInfo.address)
+        personalPoBox = parsedBox
+        personalRegion = parsedRegion
+        lastSyncedPersonalAddress = state.personalInfo.address
+    }
+
     FlatStepSectionShell(
         icon = Icons.Filled.Person,
-        title = "Personal Details",
+        title = "Personal Details / Taarifa Binafsi",
         subtitle = "Saved automatically for future letters so you never need to re-enter."
     ) {
         LabeledTextField(
             value = state.personalInfo.fullName,
             onValueChange = { v -> viewModel.updatePersonalInfo { it.copy(fullName = v) } },
-            label = "Full Name",
-            placeholder = "e.g. Jastin Beda",
+            label = "Full Name / Jina Kamili",
+            placeholder = "Mfano: Jastin Beda",
             isRequired = true,
             errorMessage = state.formErrors["fullName"],
             testTag = "input_full_name"
@@ -292,8 +346,8 @@ private fun StepProfileSection(
         LabeledTextField(
             value = state.personalInfo.email,
             onValueChange = { v -> viewModel.updatePersonalInfo { it.copy(email = v) } },
-            label = "Email Address",
-            placeholder = "e.g. jastin.beda@gmail.com",
+            label = "Email Address / Barua pepe",
+            placeholder = "Mfano: jastin.beda@gmail.com",
             isRequired = true,
             errorMessage = state.formErrors["email"],
             testTag = "input_email"
@@ -301,20 +355,37 @@ private fun StepProfileSection(
         LabeledTextField(
             value = state.personalInfo.phone,
             onValueChange = { v -> viewModel.updatePersonalInfo { it.copy(phone = v) } },
-            label = "Phone Number",
-            placeholder = "e.g. +255 712 345 678",
+            label = "Phone Number / Namba ya Simu",
+            placeholder = "Mfano: +255 712 345 678",
             isRequired = true,
             errorMessage = state.formErrors["phone"],
             testTag = "input_phone"
         )
         LabeledTextField(
-            value = state.personalInfo.address,
-            onValueChange = { v -> viewModel.updatePersonalInfo { it.copy(address = v) } },
-            label = "Postal Address",
-            placeholder = "e.g. P.O. Box 1231, Dodoma",
+            value = personalPoBox,
+            onValueChange = { v ->
+                personalPoBox = v
+                val combined = combineCompanyAddress(v, personalRegion)
+                lastSyncedPersonalAddress = combined
+                viewModel.updatePersonalInfo { it.copy(address = combined) }
+            },
+            label = "P.O. Box / S.L.P",
+            placeholder = "Mfano: P.O. Box 1231",
             isRequired = true,
             errorMessage = state.formErrors["address"],
             testTag = "input_address"
+        )
+        SearchableTanzaniaRegionField(
+            label = "Location / Mkoa (Region)",
+            selectedRegion = personalRegion,
+            placeholder = "Chagua Mkoa (Select Region)",
+            onRegionSelected = { region ->
+                personalRegion = region
+                val combined = combineCompanyAddress(personalPoBox, region)
+                lastSyncedPersonalAddress = combined
+                viewModel.updatePersonalInfo { it.copy(address = combined) }
+            },
+            testTag = "dropdown_personal_region"
         )
 
         SignatureSectionCard(
@@ -340,9 +411,15 @@ private fun StepProfileSection(
             }
             Button(
                 onClick = { viewModel.nextStep() },
-                modifier = Modifier.testTag("btn_next_step_0")
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 50.dp)
+                    .testTag("btn_next_step_0")
             ) {
-                Text("Next: Background")
+                Text(
+                    text = "Next: Background",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
             }
@@ -361,18 +438,19 @@ private fun StepBackgroundSection(
     FlatStepSectionShell(
         icon = Icons.Filled.School,
         title = "Academic & Professional Education",
-        subtitle = "Add your university and professional degree or qualification."
+        subtitle = "Chagua kiwango chako cha elimu na chuo au shule uliyosoma."
     ) {
         Column {
             Text(
-                text = "Highest Education Level",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp
+                text = "Highest Education / Elimu yako",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.15).sp
                 ),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             ExposedDropdownMenuBox(
                 expanded = educationExpanded,
                 onExpandedChange = { educationExpanded = !educationExpanded }
@@ -381,9 +459,14 @@ private fun StepBackgroundSection(
                     value = state.professionalInfo.highestEducation,
                     onValueChange = {},
                     readOnly = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = educationExpanded) },
                     colors = studioTextFieldColors(),
-                    shape = MaterialTheme.shapes.small,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                         .fillMaxWidth()
@@ -395,7 +478,7 @@ private fun StepBackgroundSection(
                 ) {
                     EDUCATION_LEVELS.forEach { level ->
                         DropdownMenuItem(
-                            text = { Text(level) },
+                            text = { Text(level, fontWeight = FontWeight.SemiBold) },
                             onClick = {
                                 viewModel.updateProfessionalInfo { it.copy(highestEducation = level) }
                                 educationExpanded = false
@@ -409,8 +492,8 @@ private fun StepBackgroundSection(
         LabeledTextField(
             value = state.professionalInfo.university,
             onValueChange = { v -> viewModel.updateProfessionalInfo { it.copy(university = v) } },
-            label = "University / College",
-            placeholder = "e.g. University of Dodoma",
+            label = "University / College / Shule",
+            placeholder = "Mfano: University of Dodoma au Azania Sec",
             testTag = "input_university"
         )
 
@@ -443,12 +526,24 @@ private fun StepBackgroundSection(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun StepJobSection(
     state: LetterStudioUiState,
     viewModel: LetterStudioViewModel
 ) {
+    // Keep P.O. Box and Tanzania Region fields synchronized with jobInfo.companyAddress
+    var poBoxText by remember { mutableStateOf("") }
+    var selectedRegion by remember { mutableStateOf("") }
+    var lastSyncedAddress by remember { mutableStateOf<String?>(null) }
+
+    if (lastSyncedAddress != state.jobInfo.companyAddress) {
+        val (parsedBox, parsedRegion) = splitCompanyAddress(state.jobInfo.companyAddress)
+        poBoxText = parsedBox
+        selectedRegion = parsedRegion
+        lastSyncedAddress = state.jobInfo.companyAddress
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         // Import Job with URL section right at the top
         Column(
@@ -460,24 +555,40 @@ private fun StepJobSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Link,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            RoundedCornerShape(10.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Column {
                     Text(
                         text = "Import Job from URL",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.5.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Paste a job advert link to automatically fill title, company, and duties.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Paste link ya tangazo kujaza taarifa moja kwa moja.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                     )
                 }
             }
@@ -506,12 +617,18 @@ private fun StepJobSection(
                     placeholder = {
                         Text(
                             text = "https://...",
-                            fontSize = 13.5.sp
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
                     singleLine = true,
                     colors = studioTextFieldColors(),
-                    shape = MaterialTheme.shapes.small,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .onFocusChanged { urlFocused = it.isFocused }
@@ -520,7 +637,10 @@ private fun StepJobSection(
                 Button(
                     onClick = { viewModel.importJobFromUrl() },
                     enabled = !state.isImportingUrl,
-                    modifier = Modifier.testTag("btn_import_url")
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_import_url")
                 ) {
                     if (state.isImportingUrl) {
                         CircularProgressIndicator(
@@ -531,7 +651,13 @@ private fun StepJobSection(
                     } else {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import")
+                        Text(
+                            text = "Import",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp
+                            )
+                        )
                     }
                 }
             }
@@ -546,62 +672,309 @@ private fun StepJobSection(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(modifier = Modifier.height(8.dp))
 
+        val isSwahili = state.targetLanguage == TargetLanguage.SWAHILI
+        val swahiliTitleSuggestion = remember(state.jobInfo.jobTitle, isSwahili) {
+            if (isSwahili) {
+                suggestSwahiliJobTitle(state.jobInfo.jobTitle)?.takeUnless {
+                    it.equals(state.jobInfo.jobTitle.trim(), ignoreCase = true)
+                }
+            } else {
+                null
+            }
+        }
+
         FlatStepSectionShell(
             icon = Icons.Filled.Description,
-            title = "Target Job Details",
-            subtitle = "Confirm the role details, your experience level, and the job description."
+            title = "Target Job Details / Taarifa za Kazi",
+            subtitle = "Chagua lugha ya barua, kisha jaza nafasi unayoomba, kampuni, mkoa na tangazo la kazi."
         ) {
-            LabeledTextField(
-                value = state.jobInfo.jobTitle,
-                onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobTitle = v) } },
-                label = "Target Job Title",
-                placeholder = "e.g. Accountant",
-                isRequired = true,
-                errorMessage = state.formErrors["jobTitle"],
-                testTag = "input_job_title"
-            )
+            // Cover letter language selection: Lugha ya Barua (Kiswahili / Kingereza)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Lugha ya Barua",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Cover Letter Language",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                val languageChoices = listOf(
+                    TargetLanguage.SWAHILI to "Kiswahili",
+                    TargetLanguage.ENGLISH to "Kingereza"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    languageChoices.forEach { (language, displayLabel) ->
+                        val selected = state.targetLanguage == language
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = BorderStroke(
+                                width = 1.5.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.selectTargetLanguage(language) }
+                                .testTag("job_language_${language.name}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                } else {
+                                    Text(text = language.flag, fontSize = 15.sp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = displayLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.5.sp
+                                    ),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isSwahili) {
+                    Text(
+                        text = "Kwa Kiswahili: Andika jina la nafasi (Job Title) kwa Kiswahili. P.O. Box itaandikwa kama S.L.P kwenye barua.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                MaterialTheme.colorScheme.tertiaryContainer,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LabeledTextField(
+                    value = state.jobInfo.jobTitle,
+                    onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobTitle = v) } },
+                    label = if (isSwahili) {
+                        "Nafasi unayoomba (Kwa Kiswahili)"
+                    } else {
+                        "Target Job Title / Nafasi unayoomba"
+                    },
+                    placeholder = if (isSwahili) {
+                        "Mfano: Mhasibu, Mwalimu, Dereva"
+                    } else {
+                        "Mfano: Accountant / Mhasibu"
+                    },
+                    isRequired = true,
+                    errorMessage = state.formErrors["jobTitle"],
+                    testTag = "input_job_title"
+                )
+
+                if (swahiliTitleSuggestion != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                viewModel.updateJobInfo { it.copy(jobTitle = swahiliTitleSuggestion) }
+                            }
+                            .testTag("chip_use_swahili_job_title")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Pendekezo la Kiswahili: $swahiliTitleSuggestion",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Tumia",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
 
             LabeledTextField(
                 value = state.jobInfo.companyName,
                 onValueChange = { v -> viewModel.updateJobInfo { it.copy(companyName = v) } },
-                label = "Company / Institution Name",
-                placeholder = "e.g. CRDB Bank",
+                label = "Company / Jina la Kampuni",
+                placeholder = "Mfano: CRDB Bank",
                 isRequired = true,
                 errorMessage = state.formErrors["companyName"],
                 testTag = "input_company_name"
             )
 
             LabeledTextField(
-                value = state.jobInfo.companyAddress,
-                onValueChange = { v -> viewModel.updateJobInfo { it.copy(companyAddress = v) } },
-                label = "Company / Institution Address (Optional)",
-                placeholder = "e.g. P.O. Box 1414, Dar es Salaam, Tanzania",
+                value = poBoxText,
+                onValueChange = { v ->
+                    poBoxText = v
+                    val combined = combineCompanyAddress(v, selectedRegion)
+                    lastSyncedAddress = combined
+                    viewModel.updateJobInfo { it.copy(companyAddress = combined) }
+                },
+                label = if (isSwahili) "S.L.P ya Kampuni" else "P.O. Box / S.L.P ya Kampuni",
+                placeholder = if (isSwahili) "Mfano: S.L.P 1414" else "Mfano: P.O. Box 1414",
                 testTag = "input_company_address"
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            SearchableTanzaniaRegionField(
+                label = "Address / Mkoa (Region)",
+                selectedRegion = selectedRegion,
+                placeholder = "Chagua Mkoa (Select Region)",
+                onRegionSelected = { region ->
+                    selectedRegion = region
+                    val combined = combineCompanyAddress(poBoxText, region)
+                    lastSyncedAddress = combined
+                    viewModel.updateJobInfo { it.copy(companyAddress = combined) }
+                },
+                testTag = "dropdown_company_region"
+            )
 
-            // Experience question (Yes / Related / No)
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+
+            // Experience question in Swahili: Ndio / Hapana / Inayokaribiana
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Do You Have Experience in This Position?",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.5.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Una uzoefu na nafasi hii?",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Do you have experience in this position?",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                val experienceChoices = listOf(
+                    ExperienceMatchType.YES to "Ndio",
+                    ExperienceMatchType.NO to "Hapana",
+                    ExperienceMatchType.RELATED to "Inayokaribiana"
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val choices = ExperienceMatchType.entries
-                    choices.forEachIndexed { index, type ->
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    experienceChoices.forEach { (type, swahiliLabel) ->
                         val selected = state.jobInfo.experienceType == type
-                        SegmentedButton(
-                            selected = selected,
-                            onClick = { viewModel.updateJobInfo { it.copy(experienceType = type) } },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = choices.size),
-                            modifier = Modifier.testTag("exp_choice_${type.name}")
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = BorderStroke(
+                                width = 1.5.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.updateJobInfo { it.copy(experienceType = type) } }
+                                .testTag("exp_choice_${type.name}")
                         ) {
-                            Text(type.label, style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = swahiliLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp
+                                    ),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -611,8 +984,8 @@ private fun StepJobSection(
                         LabeledTextField(
                             value = state.jobInfo.previousCompany,
                             onValueChange = { v -> viewModel.updateJobInfo { it.copy(previousCompany = v) } },
-                            label = "Company / Organization You Worked At",
-                            placeholder = "e.g. NMB Bank Plc",
+                            label = "Previous Company / Kampuni uliyofanya kazi",
+                            placeholder = "Mfano: NMB Bank Plc",
                             isRequired = true,
                             errorMessage = state.formErrors["previousCompany"],
                             testTag = "input_previous_company"
@@ -626,8 +999,8 @@ private fun StepJobSection(
                         LabeledTextField(
                             value = state.jobInfo.relatedPosition,
                             onValueChange = { v -> viewModel.updateJobInfo { it.copy(relatedPosition = v) } },
-                            label = "Related Position Held",
-                            placeholder = "e.g. Customer Care Officer, Administrative Assistant, Sales Rep",
+                            label = "Related Position / Nafasi inayokaribiana",
+                            placeholder = "Mfano: Customer Care Officer, Sales Rep",
                             isRequired = true,
                             errorMessage = state.formErrors["relatedPosition"],
                             testTag = "input_related_position"
@@ -635,8 +1008,8 @@ private fun StepJobSection(
                         LabeledTextField(
                             value = state.jobInfo.previousCompany,
                             onValueChange = { v -> viewModel.updateJobInfo { it.copy(previousCompany = v) } },
-                            label = "Company / Organization You Worked At",
-                            placeholder = "e.g. Vodacom Tanzania",
+                            label = "Previous Company / Kampuni uliyofanya kazi",
+                            placeholder = "Mfano: Vodacom Tanzania",
                             isRequired = true,
                             errorMessage = state.formErrors["previousCompany"],
                             testTag = "input_previous_company"
@@ -648,26 +1021,30 @@ private fun StepJobSection(
                     }
                     ExperienceMatchType.NO -> {
                         Text(
-                            text = "No prior work experience will be mentioned in your letter—it will highlight your education, qualifications, and readiness to contribute.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Hakuna uzoefu wa kazi utakaotajwa — barua itaangazia elimu, sifa na utayari wako wa kufanya kazi.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.background, RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.background, RoundedCornerShape(10.dp))
                                 .padding(12.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledTextField(
                     value = state.jobInfo.jobDescription,
                     onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobDescription = v) } },
-                    label = "Full Job Description",
-                    placeholder = "Paste duties, responsibilities, and qualifications from the job advert...",
+                    label = "Paste Tangazo la kazi",
+                    placeholder = "Paste majukumu, sifa na maelezo yote ya tangazo la kazi hapa...",
                     isRequired = true,
                     errorMessage = state.formErrors["jobDescription"],
                     singleLine = false,
@@ -677,7 +1054,7 @@ private fun StepJobSection(
                 )
                 Text(
                     text = "${state.jobInfo.jobDescription.length} characters",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -704,20 +1081,20 @@ private fun ExperienceYearsSlider(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Years of Experience",
+                text = "Years of Experience / Miaka ya Uzoefu",
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     fontSize = 14.5.sp
                 ),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "$years Yr${if (years == 1) "" else "s"}",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
             )
         }
         Slider(
@@ -781,20 +1158,32 @@ private fun StepMarketSection(
         ) {
             OutlinedButton(
                 onClick = { viewModel.previousStep() },
-                modifier = Modifier.testTag("btn_back_step_3")
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 50.dp)
+                    .testTag("btn_back_step_3")
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Back")
+                Text(
+                    text = "Back",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                )
             }
 
             Button(
                 onClick = { viewModel.generateLetters() },
-                modifier = Modifier.testTag("btn_generate_letters")
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 50.dp)
+                    .testTag("btn_generate_letters")
             ) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Generate Letters")
+                Text(
+                    text = "Generate Letters",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                )
             }
         }
     }
@@ -812,16 +1201,29 @@ private fun WizardBackNextRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedButton(onClick = onBack) {
+        OutlinedButton(
+            onClick = onBack,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.heightIn(min = 50.dp)
+        ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Back")
+            Text(
+                text = "Back",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+            )
         }
         Button(
             onClick = onNext,
-            modifier = Modifier.testTag(nextTag)
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .heightIn(min = 50.dp)
+                .testTag(nextTag)
         ) {
-            Text(nextLabel)
+            Text(
+                text = nextLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
         }

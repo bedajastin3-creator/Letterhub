@@ -1,9 +1,5 @@
 package com.example
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -56,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,11 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.export.PdfLetterExporter
 import com.example.export.SignatureStorage
-import com.example.model.DocumentLayoutConfig
 import com.example.model.PaymentRequestStatus
-import com.example.model.PersonalInfo
-import com.example.model.ProfessionalInfo
-import com.example.model.RegionalStandard
 import com.example.ui.components.SavedLettersSheet
 import com.example.ui.screens.AccountDashboardScreen
 import com.example.ui.screens.AdminPaymentsScreen
@@ -83,14 +76,9 @@ import com.example.ui.screens.WizardScreen
 import com.example.ui.theme.LetterHubTheme
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.viewmodel.LetterStudioViewModel
-
-private data class PendingPdfSavePayload(
-    val letterText: String,
-    val personalInfo: PersonalInfo,
-    val professionalInfo: ProfessionalInfo,
-    val regionalStandard: RegionalStandard,
-    val layoutConfig: DocumentLayoutConfig
-)
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,7 +101,8 @@ fun LetterHubAppRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedLetters by viewModel.savedLetters.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var pendingPdfPayload by remember { mutableStateOf<PendingPdfSavePayload?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var isDownloadingPdf by remember { mutableStateOf(false) }
 
     val signaturePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -126,26 +115,6 @@ fun LetterHubAppRoot(
             } else {
                 viewModel.showMessage("Could not read selected image")
             }
-        }
-    }
-
-    val pdfCreateDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        val payload = pendingPdfPayload
-        pendingPdfPayload = null
-        if (uri != null && payload != null) {
-            val ok = PdfLetterExporter.writePdfToUri(
-                context = context,
-                uri = uri,
-                personalInfo = payload.personalInfo,
-                professionalInfo = payload.professionalInfo,
-                letterText = payload.letterText,
-                standard = payload.regionalStandard,
-                layoutConfig = payload.layoutConfig,
-                jobInfo = state.currentPackage?.jobInfo ?: state.jobInfo
-            )
-            viewModel.showMessage(if (ok) "PDF saved successfully" else "Failed to write PDF file")
         }
     }
 
@@ -415,9 +384,6 @@ fun LetterHubAppRoot(
                         onSubmitPaymentRequest = { amount, payerName, senderPhoneOrAgent, onResult ->
                             viewModel.submitPaymentRequest(amount, payerName, senderPhoneOrAgent, onResult)
                         },
-                        onDeductBalance = { amount, reason, onResult ->
-                            viewModel.deductBalance(amount, reason, onResult)
-                        },
                         onOpenAdminPanel = { viewModel.openAdminPanel() },
                         onCreateLetterClick = { viewModel.openLetterWorkspace() },
                         onOpenSavedLettersClick = { viewModel.setArchiveSheetVisible(true) },
@@ -436,63 +402,50 @@ fun LetterHubAppRoot(
                             state = state,
                             pkg = currentPkg,
                             viewModel = viewModel,
-                            onSavePdfClick = { text, isApp ->
-                                pendingPdfPayload = PendingPdfSavePayload(
-                                    letterText = text,
-                                    personalInfo = state.personalInfo,
-                                    professionalInfo = state.professionalInfo,
-                                    regionalStandard = currentPkg.regionalStandard,
-                                    layoutConfig = state.layoutConfig
-                                )
-                                val filename = PdfLetterExporter.buildSuggestedFilename(
-                                    fullName = state.personalInfo.fullName,
-                                    isApplicationLetter = isApp
-                                )
-                                pdfCreateDocumentLauncher.launch(filename)
-                            },
-                            onSharePdfClick = { text, isApp ->
-                                val filename = PdfLetterExporter.buildSuggestedFilename(
-                                    fullName = state.personalInfo.fullName,
-                                    isApplicationLetter = isApp
-                                )
-                                val shareUri = PdfLetterExporter.createShareablePdfUri(
-                                    context = context,
-                                    fileName = filename,
-                                    personalInfo = state.personalInfo,
-                                    professionalInfo = state.professionalInfo,
-                                    letterText = text,
-                                    standard = currentPkg.regionalStandard,
-                                    layoutConfig = state.layoutConfig,
-                                    jobInfo = currentPkg.jobInfo
-                                )
-                                if (shareUri != null) {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/pdf"
-                                        putExtra(Intent.EXTRA_STREAM, shareUri)
-                                        putExtra(Intent.EXTRA_SUBJECT, "${currentPkg.jobInfo.jobTitle} - ${state.personalInfo.fullName}")
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            isDownloadingPdf = isDownloadingPdf,
+                            onDownloadPdfClick = { text ->
+                                if (!isDownloadingPdf) {
+                                    isDownloadingPdf = true
+                                    val filename = PdfLetterExporter.buildSuggestedFilename(
+                                        fullName = state.personalInfo.fullName,
+                                        isApplicationLetter = true
+                                    )
+                                    val personal = com.example.model.localizePersonalInfoForLanguage(
+                                        state.personalInfo,
+                                        currentPkg.targetLanguage
+                                    )
+                                    val professional = state.professionalInfo
+                                    val standard = currentPkg.regionalStandard
+                                    val layout = state.layoutConfig
+                                    val job = com.example.model.localizeJobInfoForLanguage(
+                                        currentPkg.jobInfo,
+                                        currentPkg.targetLanguage
+                                    )
+                                    val localizedText = com.example.model.formatPoBoxForLanguage(
+                                        text,
+                                        currentPkg.targetLanguage
+                                    )
+                                    coroutineScope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            PdfLetterExporter.savePdfToDownloads(
+                                                context = context,
+                                                fileName = filename,
+                                                personalInfo = personal,
+                                                professionalInfo = professional,
+                                                letterText = localizedText,
+                                                standard = standard,
+                                                layoutConfig = layout,
+                                                jobInfo = job
+                                            )
+                                        }
+                                        isDownloadingPdf = false
+                                        result.onSuccess { savedName ->
+                                            viewModel.showMessage("Barua imepakuliwa (Downloads): $savedName")
+                                        }.onFailure {
+                                            viewModel.showMessage("Imeshindikana kupakua barua PDF")
+                                        }
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Letter PDF"))
-                                } else {
-                                    viewModel.showMessage("Could not prepare PDF for sharing")
                                 }
-                            },
-                            onPrintClick = { text, docTitle ->
-                                PdfLetterExporter.printLetter(
-                                    context = context,
-                                    documentTitle = docTitle,
-                                    personalInfo = state.personalInfo,
-                                    professionalInfo = state.professionalInfo,
-                                    letterText = text,
-                                    standard = currentPkg.regionalStandard,
-                                    layoutConfig = state.layoutConfig,
-                                    jobInfo = currentPkg.jobInfo
-                                )
-                            },
-                            onCopyTextClick = { plainText ->
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Job Letter", plainText))
-                                viewModel.showMessage("Letter text copied to clipboard")
                             },
                             modifier = Modifier
                                 .padding(innerPadding)

@@ -10,15 +10,124 @@ enum class RegionalStandard(val label: String) {
 
 enum class TargetLanguage(val label: String, val subtitle: String, val flag: String) {
     ENGLISH(
-        label = "English Standard",
-        subtitle = "Ideal for UK, North America, Gulf & multinational employers",
+        label = "Kingereza",
+        subtitle = "English Standard — UK, North America, Gulf & international",
         flag = "\uD83C\uDDEC\uD83C\uDDE7"
     ),
     SWAHILI(
-        label = "Kiswahili cha Kiofisi",
-        subtitle = "Sanifu kwa Tanzania na jumuiya ya Afrika Mashariki",
+        label = "Kiswahili",
+        subtitle = "Kiswahili cha Kiofisi — Tanzania na Afrika Mashariki",
         flag = "\uD83C\uDDF9\uD83C\uDDFF"
     )
+}
+
+private val PO_BOX_TO_SLP_REGEX = Regex(
+    pattern = "\\bP\\s*\\.?\\s*O\\s*\\.?\\s*BOX\\b|\\bP\\s*\\.\\s*BOX\\b",
+    options = setOf(RegexOption.IGNORE_CASE)
+)
+
+fun formatPoBoxForLanguage(text: String, targetLanguage: TargetLanguage): String {
+    if (targetLanguage != TargetLanguage.SWAHILI || text.isBlank()) return text
+    return PO_BOX_TO_SLP_REGEX.replace(text, "S.L.P")
+}
+
+fun localizePersonalInfoForLanguage(
+    personalInfo: PersonalInfo,
+    targetLanguage: TargetLanguage
+): PersonalInfo {
+    if (targetLanguage != TargetLanguage.SWAHILI) return personalInfo
+    return personalInfo.copy(address = formatPoBoxForLanguage(personalInfo.address, targetLanguage))
+}
+
+fun localizeJobInfoForLanguage(
+    jobInfo: JobInfo,
+    targetLanguage: TargetLanguage
+): JobInfo {
+    if (targetLanguage != TargetLanguage.SWAHILI) return jobInfo
+    return jobInfo.copy(companyAddress = formatPoBoxForLanguage(jobInfo.companyAddress, targetLanguage))
+}
+
+private val COMMON_SWAHILI_JOB_TITLES: List<Pair<String, String>> = listOf(
+    "software engineer" to "Mhandisi wa Programu",
+    "software developer" to "Msanidi Programu",
+    "human resources manager" to "Meneja wa Rasilimali Watu",
+    "human resources officer" to "Afisa Rasilimali Watu",
+    "hr manager" to "Meneja wa Rasilimali Watu",
+    "hr officer" to "Afisa Rasilimali Watu",
+    "sales manager" to "Meneja wa Mauzo",
+    "sales representative" to "Afisa Mauzo",
+    "sales officer" to "Afisa Mauzo",
+    "marketing manager" to "Meneja wa Masoko",
+    "marketing officer" to "Afisa Masoko",
+    "customer care officer" to "Afisa Huduma kwa Wateja",
+    "customer service" to "Afisa Huduma kwa Wateja",
+    "project manager" to "Meneja wa Mradi",
+    "project officer" to "Afisa Mradi",
+    "procurement officer" to "Afisa Manunuzi",
+    "store keeper" to "Mtunza Stoo",
+    "storekeeper" to "Mtunza Stoo",
+    "office assistant" to "Msaidizi wa Ofisi",
+    "administrative officer" to "Afisa Utawala",
+    "admin officer" to "Afisa Utawala",
+    "operations manager" to "Meneja wa Uendeshaji",
+    "branch manager" to "Meneja wa Tawi",
+    "general manager" to "Meneja Mkuu",
+    "finance officer" to "Afisa Fedha",
+    "finance manager" to "Meneja wa Fedha",
+    "bank teller" to "Karani wa Benki",
+    "credit officer" to "Afisa Mikopo",
+    "loan officer" to "Afisa Mikopo",
+    "it officer" to "Afisa TEHAMA",
+    "ict officer" to "Afisa TEHAMA",
+    "data analyst" to "Mchambuzi wa Takwimu",
+    "accountant" to "Mhasibu",
+    "auditor" to "Mkaguzi wa Hesabu",
+    "cashier" to "Mshika Fedha",
+    "teacher" to "Mwalimu",
+    "lecturer" to "Mhadhiri",
+    "tutor" to "Mkufunzi",
+    "nurse" to "Muuguzi",
+    "doctor" to "Daktari",
+    "pharmacist" to "Mfamasia",
+    "clinical officer" to "Tabibu Msaidizi",
+    "driver" to "Dereva",
+    "secretary" to "Katibu Muhtasi",
+    "receptionist" to "Mpokezi",
+    "messenger" to "Mjumbe wa Ofisi",
+    "cleaner" to "Mfanyakazi wa Usafi",
+    "security guard" to "Mlinzi",
+    "watchman" to "Mlinzi",
+    "engineer" to "Mhandisi",
+    "technician" to "Fundi Sanifu",
+    "electrician" to "Fundi Umeme",
+    "mechanic" to "Fundi Mitambo",
+    "plumber" to "Fundi Bomba",
+    "mason" to "Mwashi",
+    "carpenter" to "Seremala",
+    "chef" to "Mpishi Mkuu",
+    "cook" to "Mpishi",
+    "waiter" to "Mhudumu",
+    "waitress" to "Mhudumu",
+    "lawyer" to "Wakili",
+    "journalist" to "Mwandishi wa Habari",
+    "librarian" to "Mkutubi",
+    "clerk" to "Karani",
+    "manager" to "Meneja",
+    "supervisor" to "Msimamizi",
+    "intern" to "Mwanafunzi wa Mafunzo kwa Vitendo",
+    "volunteer" to "Mfanyakazi wa Kujitolea"
+)
+
+fun suggestSwahiliJobTitle(rawTitle: String): String? {
+    val clean = rawTitle.trim().lowercase()
+    if (clean.isBlank()) return null
+    val exact = COMMON_SWAHILI_JOB_TITLES.firstOrNull { (en, _) -> en == clean }
+    if (exact != null) return exact.second
+    // Check if the user entered a short English title containing a known phrase
+    val partial = COMMON_SWAHILI_JOB_TITLES.firstOrNull { (en, sw) ->
+        clean.contains(en) && !clean.contains(sw.lowercase())
+    }
+    return partial?.second
 }
 
 enum class TargetCountry(
@@ -257,6 +366,12 @@ const val HALOTEL_NETWORK_NAME = "Halotel"
 const val MIN_TOPUP_AMOUNT_TSH = 500L
 const val MAX_TOPUP_AMOUNT_TSH = 10_000_000L
 const val LETTER_COST_TSH = 500L
+const val QUICK_EDIT_WINDOW_MS = 60L * 60L * 1000L
+
+fun isQuickEditAllowed(
+    createdAtMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): Boolean = (nowMillis - createdAtMillis) < QUICK_EDIT_WINDOW_MS
 
 fun currentLocalDayKey(timeMillis: Long = System.currentTimeMillis()): String {
     val formatter = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)

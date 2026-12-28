@@ -15,6 +15,9 @@ import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
+import com.example.model.formatPoBoxForLanguage
+import com.example.model.localizeJobInfoForLanguage
+import com.example.model.localizePersonalInfoForLanguage
 import com.example.model.WalletTransaction
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -721,15 +724,22 @@ class LiveBackendRepository(
             )
         }
 
+            val effectivePersonalInfo = localizePersonalInfoForLanguage(personalInfo, targetLanguage)
+            val effectiveJobInfo = localizeJobInfoForLanguage(jobInfo, targetLanguage)
             val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 170-190 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 14pt with 1.5 cm side margins, 1.8 cm top/bottom margins, and 1.2 line spacing.]"
+            val swahiliRulesConstraint = if (targetLanguage == TargetLanguage.SWAHILI) {
+                "\n\n[MUHIMU - LUGHA YA KISWAHILI]: Barua yote lazima iandikwe kwa Kiswahili sanifu. Jina la nafasi ya kazi (Job Title) kwenye kichwa cha habari (YAH:) na ndani ya aya LAZIMA liandikwe kwa Kiswahili fasaha — kama limeingizwa kwa Kiingereza litafsiri kwa Kiswahili. Tumia 'S.L.P' badala ya 'P.O. Box' kwenye anwani zote (ya mwombaji na ya kampuni)."
+            } else {
+                ""
+            }
 
             val request = GenerateLetterRequest(
                 personalInfo = RemotePersonalInfoDto(
-                    fullName = personalInfo.fullName,
-                    phone = personalInfo.phone,
-                    email = personalInfo.email,
-                    address = personalInfo.address,
-                    signatureText = personalInfo.signatureText,
+                    fullName = effectivePersonalInfo.fullName,
+                    phone = effectivePersonalInfo.phone,
+                    email = effectivePersonalInfo.email,
+                    address = effectivePersonalInfo.address,
+                    signatureText = effectivePersonalInfo.signatureText,
                     signatureImage = signatureDataUri
                 ),
                 professionalInfo = RemoteProfessionalInfoDto(
@@ -739,11 +749,11 @@ class LiveBackendRepository(
                     currentPosition = effectiveRole
                 ),
                 jobInfo = RemoteJobDto(
-                    jobTitle = jobInfo.jobTitle,
-                    companyName = jobInfo.companyName,
-                    companyAddress = jobInfo.companyAddress,
-                    jobDescription = jobInfo.jobDescription + experienceContextNote + onePageConstraint,
-                    jobUrl = jobInfo.jobUrl
+                    jobTitle = effectiveJobInfo.jobTitle,
+                    companyName = effectiveJobInfo.companyName,
+                    companyAddress = effectiveJobInfo.companyAddress,
+                    jobDescription = effectiveJobInfo.jobDescription + experienceContextNote + onePageConstraint + swahiliRulesConstraint,
+                    jobUrl = effectiveJobInfo.jobUrl
                 ),
                 targetCountry = targetCountry.displayName,
                 targetLanguage = langParam
@@ -765,33 +775,36 @@ class LiveBackendRepository(
         val standard = mapRegionalStandard(body.regionalStandard, targetCountry)
         val normalizedApplicationLetter = normalizeGeneratedLetter(
             rawLetter = body.applicationLetter,
-            personalInfo = personalInfo,
+            personalInfo = effectivePersonalInfo,
             professionalInfo = professionalInfo,
             standard = standard,
-            jobInfo = jobInfo,
+            jobInfo = effectiveJobInfo,
             targetLanguage = targetLanguage
         )
-        val rawCover = if (jobInfo.experienceType == ExperienceMatchType.NO) {
+        val rawCover = if (effectiveJobInfo.experienceType == ExperienceMatchType.NO) {
             sanitizeBodySection(body.coverLetter)
         } else {
             body.coverLetter
         }
         val completeCover = LetterParser.ensureCompleteSections(
             rawLetter = rawCover,
-            personalInfo = personalInfo,
+            personalInfo = effectivePersonalInfo,
             professionalInfo = professionalInfo,
-            jobInfo = jobInfo,
+            jobInfo = effectiveJobInfo,
             regionalStandard = standard,
             targetLanguage = targetLanguage
         )
-        val normalizedCoverLetter = LetterParser.condenseLetterForOnePage(completeCover, maxWords = 190)
+        val normalizedCoverLetter = formatPoBoxForLanguage(
+            LetterParser.condenseLetterForOnePage(completeCover, maxWords = 190),
+            targetLanguage
+        )
 
         val pkg = GeneratedLetterPackage(
             id = body.id?.takeIf { it.isNotBlank() } ?: "letter_${UUID.randomUUID().toString().take(8)}",
             createdAtMillis = parseIsoMillis(body.createdAt),
-            personalInfo = personalInfo,
+            personalInfo = effectivePersonalInfo,
             professionalInfo = professionalInfo,
-            jobInfo = jobInfo,
+            jobInfo = effectiveJobInfo,
             targetCountry = targetCountry,
             targetLanguage = targetLanguage,
             applicationLetter = normalizedApplicationLetter,
@@ -866,7 +879,10 @@ class LiveBackendRepository(
             targetLanguage = targetLanguage
         )
 
-        return LetterParser.condenseLetterForOnePage(completed, maxWords = 190)
+        return formatPoBoxForLanguage(
+            LetterParser.condenseLetterForOnePage(completed, maxWords = 190),
+            targetLanguage
+        )
     }
 
     private fun sanitizeBodySection(rawLetter: String): String {
