@@ -259,10 +259,25 @@ fun TopUpPaymentSheet(
                                         amountInput = plan.amountTsh.toString()
                                         errorMessage = null
                                     },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RoyalBlue,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        labelColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = RoyalBlue.copy(alpha = 0.35f),
+                                        selectedBorderColor = RoyalBlue,
+                                        borderWidth = 1.5.dp
+                                    ),
                                     label = {
                                         Text(
                                             text = PasswordHasher.formatTsh(plan.amountTsh),
-                                            fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
                                         )
                                     },
                                     modifier = Modifier

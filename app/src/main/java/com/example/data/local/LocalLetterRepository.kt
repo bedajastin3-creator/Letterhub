@@ -15,7 +15,7 @@ import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
-import com.example.model.isPlatformAdminRoleOrMobile
+import com.example.model.isDatabaseAdmin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -50,7 +50,7 @@ class LocalLetterRepository(private val dao: LetterDao) {
 
     val loggedInAccountFlow: Flow<UserAccount?> = dao.observeLoggedInAccount().map { entity ->
         entity?.let {
-            val resolvedIsAdmin = isPlatformAdminRoleOrMobile(it.role, it.isAdmin, it.mobileNumber)
+            val resolvedIsAdmin = isDatabaseAdmin(it.role, it.isAdmin)
             UserAccount(
                 mobileNumber = it.mobileNumber,
                 fullName = it.fullName,
@@ -59,7 +59,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
                 remoteUserId = it.remoteUserId,
                 authToken = it.authToken,
                 role = it.role,
-                isAdmin = resolvedIsAdmin
+                isAdmin = resolvedIsAdmin,
+                lastFreeLetterDate = it.lastFreeLetterDate
             )
         }
     }
@@ -170,12 +171,12 @@ class LocalLetterRepository(private val dao: LetterDao) {
         val resolvedName = fullName.trim().ifBlank { existing?.fullName.orEmpty() }.ifBlank { cleanMobile }
         val resolvedBalance = serverBalanceTsh ?: existing?.balanceTsh ?: 0L
         val createdAt = existing?.createdAtMillis ?: System.currentTimeMillis()
-        val resolvedRole = role.trim().ifBlank { existing?.role ?: "user" }
-        val resolvedIsAdmin = isPlatformAdminRoleOrMobile(
+        val resolvedRole = role.trim().ifBlank { "user" }
+        val resolvedIsAdmin = isDatabaseAdmin(
             role = resolvedRole,
-            serverIsAdmin = isAdmin,
-            mobileNumber = cleanMobile
+            serverIsAdmin = isAdmin
         )
+        val preservedFreeLetterDate = existing?.lastFreeLetterDate.orEmpty()
 
         dao.clearAllSessions()
         val entity = UserAccountEntity(
@@ -189,7 +190,8 @@ class LocalLetterRepository(private val dao: LetterDao) {
             remoteUserId = userId.trim(),
             authToken = authToken.trim(),
             role = resolvedRole,
-            isAdmin = resolvedIsAdmin
+            isAdmin = resolvedIsAdmin,
+            lastFreeLetterDate = preservedFreeLetterDate
         )
         dao.upsertAccount(entity)
         return UserAccount(
@@ -200,12 +202,38 @@ class LocalLetterRepository(private val dao: LetterDao) {
             remoteUserId = entity.remoteUserId,
             authToken = entity.authToken,
             role = entity.role,
-            isAdmin = entity.isAdmin
+            isAdmin = entity.isAdmin,
+            lastFreeLetterDate = entity.lastFreeLetterDate
         )
     }
 
     suspend fun logoutAccount() {
         dao.clearAllSessions()
+    }
+
+    suspend fun markFreeLetterUsedToday(mobileNumber: String, dayKey: String) {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        dao.setLastFreeLetterDate(cleanMobile, dayKey)
+    }
+
+    suspend fun deductLocalLetterFee(
+        mobileNumber: String,
+        amountTsh: Long,
+        description: String
+    ): Boolean {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        val rows = dao.deductBalanceIfSufficient(cleanMobile, amountTsh)
+        if (rows == 0) return false
+        dao.insertWalletTransaction(
+            WalletTransactionEntity(
+                id = "tx_let_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+                mobileNumber = cleanMobile,
+                amountTsh = -kotlin.math.abs(amountTsh),
+                description = description,
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+        return true
     }
 
     suspend fun topUpAccountBalance(mobileNumber: String, amountTsh: Long): Result<Long> {

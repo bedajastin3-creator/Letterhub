@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletTransactionEntity::class,
         PaymentRequestEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class LetterHubDatabase : RoomDatabase() {
@@ -91,6 +91,12 @@ abstract class LetterHubDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `user_accounts` ADD COLUMN `lastFreeLetterDate` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): LetterHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -98,7 +104,7 @@ abstract class LetterHubDatabase : RoomDatabase() {
                     LetterHubDatabase::class.java,
                     "letterhub_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

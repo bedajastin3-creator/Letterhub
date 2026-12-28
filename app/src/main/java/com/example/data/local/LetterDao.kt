@@ -48,6 +48,12 @@ interface LetterDao {
     @Query("UPDATE user_accounts SET balanceTsh = :balanceTsh WHERE mobileNumber = :mobile")
     suspend fun setBalanceTsh(mobile: String, balanceTsh: Long)
 
+    @Query("UPDATE user_accounts SET balanceTsh = balanceTsh - :amountTsh WHERE mobileNumber = :mobile AND balanceTsh >= :amountTsh")
+    suspend fun deductBalanceIfSufficient(mobile: String, amountTsh: Long): Int
+
+    @Query("UPDATE user_accounts SET lastFreeLetterDate = :dayKey WHERE mobileNumber = :mobile")
+    suspend fun setLastFreeLetterDate(mobile: String, dayKey: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWalletTransaction(tx: WalletTransactionEntity)
 

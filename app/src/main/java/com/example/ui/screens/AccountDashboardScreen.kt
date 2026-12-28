@@ -78,12 +78,14 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.PasswordHasher
 import com.example.model.DEFAULT_TOPUP_PLANS
+import com.example.model.LETTER_COST_TSH
 import com.example.model.MIN_TOPUP_AMOUNT_TSH
 import com.example.model.PaymentRequest
 import com.example.model.PaymentRequestStatus
 import com.example.model.TopUpPlan
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
+import com.example.model.currentLocalDayKey
 import com.example.ui.components.TopUpPaymentSheet
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.AmberContainer
@@ -121,6 +123,8 @@ fun AccountDashboardScreen(
     onOpenAdminPanel: () -> Unit,
     onCreateLetterClick: () -> Unit,
     onOpenSavedLettersClick: () -> Unit,
+    showLetterFeeDialog: Boolean = false,
+    onDismissLetterFeeDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -128,6 +132,31 @@ fun AccountDashboardScreen(
     var selectedTopUpAmountTsh by rememberSaveable { mutableLongStateOf(MIN_TOPUP_AMOUNT_TSH) }
     var showDeductDialog by rememberSaveable { mutableStateOf(false) }
     var showCvComingSoonDialog by rememberSaveable { mutableStateOf(false) }
+    val todayKey = currentLocalDayKey()
+    val hasFreeLetterToday = remember(account.lastFreeLetterDate, todayKey) {
+        account.hasFreeLetterAvailableToday(todayKey)
+    }
+    val hasBalanceForLetter = account.balanceTsh >= LETTER_COST_TSH
+    val createLetterBadgeText = when {
+        hasFreeLetterToday -> "1 Free Today"
+        hasBalanceForLetter -> "TSh 500 / letter"
+        else -> "TSh 500 required"
+    }
+    val createLetterBadgeContainer = when {
+        hasFreeLetterToday -> EmeraldContainer
+        hasBalanceForLetter -> RoyalBlueContainer
+        else -> AmberContainer
+    }
+    val createLetterBadgeContent = when {
+        hasFreeLetterToday -> OnEmeraldContainer
+        hasBalanceForLetter -> RoyalBlue
+        else -> OnAmberContainer
+    }
+    val createLetterActionLabel = when {
+        hasFreeLetterToday -> "Start Free Letter"
+        hasBalanceForLetter -> "Open Letter Studio"
+        else -> "Top Up to Create"
+    }
 
     Column(
         modifier = modifier
@@ -215,9 +244,13 @@ fun AccountDashboardScreen(
 
             Text(
                 text = stringResource(R.string.dashboard_services_heading),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.2).sp
+                ),
                 color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 6.dp)
             )
 
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -230,13 +263,13 @@ fun AccountDashboardScreen(
                         ServiceActionCard(
                             title = stringResource(R.string.dashboard_create_letter_title),
                             description = stringResource(R.string.dashboard_create_letter_desc),
-                            badgeText = "Ready",
-                            badgeContainer = EmeraldContainer,
-                            badgeContent = OnEmeraldContainer,
+                            badgeText = createLetterBadgeText,
+                            badgeContainer = createLetterBadgeContainer,
+                            badgeContent = createLetterBadgeContent,
                             icon = Icons.Filled.Description,
                             iconContainer = RoyalBlueContainer,
                             iconTint = RoyalBlue,
-                            actionLabel = "Open Letter Studio",
+                            actionLabel = createLetterActionLabel,
                             onClick = onCreateLetterClick,
                             testTag = "card_create_letter",
                             modifier = Modifier.weight(1f)
@@ -264,13 +297,13 @@ fun AccountDashboardScreen(
                         ServiceActionCard(
                             title = stringResource(R.string.dashboard_create_letter_title),
                             description = stringResource(R.string.dashboard_create_letter_desc),
-                            badgeText = "Ready",
-                            badgeContainer = EmeraldContainer,
-                            badgeContent = OnEmeraldContainer,
+                            badgeText = createLetterBadgeText,
+                            badgeContainer = createLetterBadgeContainer,
+                            badgeContent = createLetterBadgeContent,
                             icon = Icons.Filled.Description,
                             iconContainer = RoyalBlueContainer,
                             iconTint = RoyalBlue,
-                            actionLabel = "Open Letter Studio",
+                            actionLabel = createLetterActionLabel,
                             onClick = onCreateLetterClick,
                             testTag = "card_create_letter",
                             modifier = Modifier.fillMaxWidth()
@@ -323,6 +356,72 @@ fun AccountDashboardScreen(
             onDismiss = { showDeductDialog = false },
             onConfirmDeduct = { amount, reason, onComplete ->
                 onDeductBalance(amount, reason, onComplete)
+            }
+        )
+    }
+
+    if (showLetterFeeDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissLetterFeeDialog,
+            modifier = Modifier.testTag("dialog_letter_fee_required"),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(AmberContainer, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalanceWallet,
+                        contentDescription = "Balance required",
+                        tint = AmberGold,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Balance Required (${PasswordHasher.formatTsh(LETTER_COST_TSH)})",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "You have already used your 1 free letter for today. Each additional letter costs ${PasswordHasher.formatTsh(LETTER_COST_TSH)}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Current balance: ${PasswordHasher.formatTsh(account.balanceTsh)}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismissLetterFeeDialog()
+                        selectedTopUpAmountTsh = LETTER_COST_TSH
+                        showTopUpSheet = true
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_letter_fee_topup")
+                ) {
+                    Text("Top Up Balance")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissLetterFeeDialog,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_letter_fee_close")
+                ) {
+                    Text("Close")
+                }
             }
         )
     }
@@ -622,79 +721,124 @@ private fun ServiceActionCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 1.dp,
+        border = BorderStroke(1.5.dp, iconTint.copy(alpha = 0.35f)),
+        shadowElevation = 3.dp,
         modifier = modifier
-            .clip(MaterialTheme.shapes.large)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(iconContainer, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = iconTint,
-                        modifier = Modifier.size(24.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Bold accent bar across the top for instant visual separation
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(iconTint, iconTint.copy(alpha = 0.65f))
+                        )
                     )
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeContainer
+            )
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(iconTint, iconTint.copy(alpha = 0.82f))
+                                ),
+                                RoundedCornerShape(14.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeContainer,
+                        border = BorderStroke(1.dp, badgeContent.copy(alpha = 0.18f))
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp,
+                                letterSpacing = 0.3.sp
+                            ),
+                            color = badgeContent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = badgeContent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 21.sp,
+                            lineHeight = 26.sp,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                        minLines = 2
                     )
                 }
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    minLines = 2
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = RoyalBlue
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = RoyalBlue,
-                    modifier = Modifier.size(16.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = iconContainer.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, iconTint.copy(alpha = 0.22f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = iconTint
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -995,7 +1139,7 @@ private fun AdminPaymentsEntryCard(
 private fun TopUpPlansStrip(
     onSelectPlan: (Long) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1003,17 +1147,33 @@ private fun TopUpPlansStrip(
         ) {
             Text(
                 text = stringResource(R.string.topup_plans_heading),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.2).sp
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "Tap cost",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = RoyalBlue
-            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = RoyalBlueContainer,
+                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.25f))
+            ) {
+                Text(
+                    text = "Tap cost",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 11.sp
+                    ),
+                    color = RoyalBlueDark,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             items(DEFAULT_TOPUP_PLANS, key = { it.amountTsh }) { plan ->
@@ -1031,61 +1191,187 @@ private fun TopUpPlanCard(
     plan: TopUpPlan,
     onClick: () -> Unit
 ) {
+    val lettersCount = remember(plan.amountTsh) { (plan.amountTsh / LETTER_COST_TSH).coerceAtLeast(1L) }
+    val lettersLabel = if (lettersCount == 1L) "1 extra letter" else "$lettersCount extra letters"
+    val isBestValue = plan.amountTsh >= 5_000L && !plan.isPopular
+    val accentColor = when {
+        plan.isPopular -> RoyalBlue
+        isBestValue -> EmeraldGreen
+        else -> RoyalBlue
+    }
+    val cardShape = RoundedCornerShape(18.dp)
+
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = if (plan.isPopular) RoyalBlueContainer else MaterialTheme.colorScheme.surface,
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (plan.isPopular) 1.5.dp else 1.dp,
-            color = if (plan.isPopular) RoyalBlue else MaterialTheme.colorScheme.outline
+            width = if (plan.isPopular) 0.dp else 1.5.dp,
+            color = if (plan.isPopular) Color.Transparent else accentColor.copy(alpha = 0.28f)
         ),
+        shadowElevation = if (plan.isPopular) 6.dp else 2.dp,
         modifier = Modifier
-            .width(142.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .width(164.dp)
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .testTag("dashboard_plan_${plan.amountTsh}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = plan.title,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (plan.isPopular) RoyalBlueDark else MaterialTheme.colorScheme.onSurfaceVariant
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (plan.isPopular) {
+                        Modifier.background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF042A66), RoyalBlueDark, RoyalBlue)
+                            )
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
-                if (plan.isPopular) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = RoyalBlue
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!plan.isPopular) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(accentColor, accentColor.copy(alpha = 0.55f))
+                                )
+                            )
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Best",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
+                            text = plan.title.uppercase(Locale.getDefault()),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.6.sp
                             ),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = when {
+                                plan.isPopular -> Color.White.copy(alpha = 0.92f)
+                                isBestValue -> EmeraldGreen
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
+                        if (plan.isPopular) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = AmberContainer
+                            ) {
+                                Text(
+                                    text = "POPULAR",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.4.sp
+                                    ),
+                                    color = OnAmberContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else if (isBestValue) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = EmeraldContainer
+                            ) {
+                                Text(
+                                    text = "VALUE",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.4.sp
+                                    ),
+                                    color = OnEmeraldContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = PasswordHasher.formatTsh(plan.amountTsh),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = if (plan.isPopular) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = lettersLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = if (plan.isPopular) {
+                                Color.White.copy(alpha = 0.88f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            }
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (plan.isPopular) {
+                            Color.White
+                        } else if (isBestValue) {
+                            EmeraldContainer.copy(alpha = 0.8f)
+                        } else {
+                            RoyalBlueContainer
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Pay Halotel",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.5.sp,
+                                    letterSpacing = 0.1.sp
+                                ),
+                                color = when {
+                                    plan.isPopular -> RoyalBlueDark
+                                    isBestValue -> OnEmeraldContainer
+                                    else -> RoyalBlueDark
+                                }
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = when {
+                                    plan.isPopular -> RoyalBlueDark
+                                    isBestValue -> OnEmeraldContainer
+                                    else -> RoyalBlueDark
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
-            Text(
-                text = PasswordHasher.formatTsh(plan.amountTsh),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Tap to pay Halotel",
-                style = MaterialTheme.typography.labelSmall,
-                color = RoyalBlue,
-                fontWeight = FontWeight.SemiBold
-            )
         }
     }
 }

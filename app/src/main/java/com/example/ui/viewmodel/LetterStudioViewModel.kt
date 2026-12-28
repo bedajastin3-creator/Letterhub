@@ -23,11 +23,13 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.SignatureMode
 import com.example.data.local.PasswordHasher
+import com.example.model.LETTER_COST_TSH
 import com.example.model.PaymentRequest
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
+import com.example.model.currentLocalDayKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,7 +87,8 @@ data class LetterStudioUiState(
     val userPaymentRequests: List<PaymentRequest> = emptyList(),
     val allPaymentRequests: List<PaymentRequest> = emptyList(),
     val isInAdminPanel: Boolean = false,
-    val isAdminActionBusy: Boolean = false
+    val isAdminActionBusy: Boolean = false,
+    val showLetterFeeDialog: Boolean = false
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -259,8 +262,8 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 mobileNumber = mobile.ifBlank { profile.userId },
                 serverBalanceTsh = profile.balanceTsh ?: fallbackAccount?.balanceTsh,
                 authToken = resolvedToken,
-                role = profile.role.ifBlank { fallbackAccount?.role ?: "user" },
-                isAdmin = profile.isAdmin || (fallbackAccount?.isAdmin == true)
+                role = profile.role.ifBlank { "user" },
+                isAdmin = profile.isAdmin
             )
             isRestoringFromToken = false
             _uiState.update { state ->
@@ -870,7 +873,30 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun openLetterWorkspace() {
-        _uiState.update { it.copy(isInLetterWorkspace = true, isInStudio = false, isInAdminPanel = false) }
+        val account = _uiState.value.currentAccount ?: return
+        val todayKey = currentLocalDayKey()
+        if (!account.canCreateLetterToday(todayKey)) {
+            _uiState.update {
+                it.copy(
+                    isInLetterWorkspace = false,
+                    isInStudio = false,
+                    showLetterFeeDialog = true
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isInLetterWorkspace = true,
+                isInStudio = false,
+                isInAdminPanel = false,
+                showLetterFeeDialog = false
+            )
+        }
+    }
+
+    fun dismissLetterFeeDialog() {
+        _uiState.update { it.copy(showLetterFeeDialog = false) }
     }
 
     fun returnToDashboard() {
@@ -1035,6 +1061,25 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
 
         val stateSnapshot = _uiState.value
+        val account = stateSnapshot.currentAccount
+        if (account == null) {
+            _uiState.update { it.copy(snackbarMessage = "Please sign in first to create a letter.") }
+            return
+        }
+        val todayKey = currentLocalDayKey()
+        val isFreeDailyLetter = account.hasFreeLetterAvailableToday(todayKey)
+        if (!isFreeDailyLetter && account.balanceTsh < LETTER_COST_TSH) {
+            _uiState.update {
+                it.copy(
+                    isInLetterWorkspace = false,
+                    isInStudio = false,
+                    showLetterFeeDialog = true,
+                    generationError = "Insufficient balance. Each extra letter today costs ${PasswordHasher.formatTsh(LETTER_COST_TSH)}."
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -1056,10 +1101,60 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     }
                 )
                 repository.saveLetterPackage(pkg)
+
+                var updatedAccount: UserAccount = account
+                val chargeMessage: String
+                if (isFreeDailyLetter) {
+                    repository.markFreeLetterUsedToday(account.mobileNumber, todayKey)
+                    updatedAccount = account.copy(lastFreeLetterDate = todayKey)
+                    chargeMessage = "Free daily letter prepared. Next letter today costs ${PasswordHasher.formatTsh(LETTER_COST_TSH)}."
+                } else {
+                    val token = authTokenStore.getToken().ifBlank { account.authToken }
+                    val chargeDesc = "Letter Generation (${stateSnapshot.jobInfo.jobTitle.ifBlank { "Application" }})"
+                    var remoteDeducted = false
+                    if (token.isNotBlank()) {
+                        runCatching {
+                            val snapshot = liveBackend.deductWallet(
+                                token = token,
+                                mobileNumber = account.mobileNumber,
+                                amountTsh = LETTER_COST_TSH,
+                                description = chargeDesc
+                            )
+                            val newBal = snapshot.balanceTsh ?: (account.balanceTsh - LETTER_COST_TSH).coerceAtLeast(0L)
+                            repository.syncWalletSnapshot(
+                                mobileNumber = account.mobileNumber,
+                                balanceTsh = newBal,
+                                transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
+                                replaceTransactions = snapshot.transactions.isNotEmpty()
+                            )
+                            updatedAccount = account.copy(balanceTsh = newBal)
+                            remoteDeducted = true
+                        }.onFailure { err ->
+                            Log.w(TAG, "Remote deduct failed after letter generation; falling back to local ledger", err)
+                        }
+                    }
+                    if (!remoteDeducted) {
+                        val deductedLocally = repository.deductLocalLetterFee(
+                            mobileNumber = account.mobileNumber,
+                            amountTsh = LETTER_COST_TSH,
+                            description = chargeDesc
+                        )
+                        if (deductedLocally) {
+                            updatedAccount = account.copy(balanceTsh = (account.balanceTsh - LETTER_COST_TSH).coerceAtLeast(0L))
+                        }
+                    }
+                    chargeMessage = "Application Letters prepared • ${PasswordHasher.formatTsh(LETTER_COST_TSH)} deducted"
+                }
+
+                val finalAccount = updatedAccount
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
                         isInStudio = true,
+                        currentAccount = it.currentAccount?.copy(
+                            balanceTsh = finalAccount.balanceTsh,
+                            lastFreeLetterDate = finalAccount.lastFreeLetterDate
+                        ),
                         currentPackage = pkg,
                         activeTab = StudioTab.APPLICATION,
                         isEditing = false,
@@ -1070,7 +1165,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                             regionalStandard = pkg.regionalStandard,
                             jobInfo = pkg.jobInfo
                         ),
-                        snackbarMessage = "Application Letters prepared"
+                        snackbarMessage = chargeMessage
                     )
                 }
             } catch (e: CancellationException) {
@@ -1303,6 +1398,19 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun startNewDraftPreservingProfile() {
+        val account = _uiState.value.currentAccount
+        if (account != null && !account.canCreateLetterToday(currentLocalDayKey())) {
+            _uiState.update {
+                it.copy(
+                    isInLetterWorkspace = false,
+                    isInStudio = false,
+                    currentPackage = null,
+                    isEditing = false,
+                    showLetterFeeDialog = true
+                )
+            }
+            return
+        }
         val hasProfile = _uiState.value.hasSavedPersonalDetails
         _uiState.update {
             it.copy(

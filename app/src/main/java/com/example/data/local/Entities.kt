@@ -72,7 +72,8 @@ data class UserAccountEntity(
     val remoteUserId: String = "",
     val authToken: String = "",
     val role: String = "user",
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val lastFreeLetterDate: String = ""
 )
 
 @Entity(tableName = "wallet_transactions")

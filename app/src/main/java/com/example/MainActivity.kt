@@ -159,16 +159,17 @@ fun LetterHubAppRoot(
 
     val signedInAccount = state.currentAccount
     val isAuthenticated = signedInAccount != null
+    val isShowingAdminPanel = state.isInAdminPanel && signedInAccount?.isAdmin == true
     val pendingAdminPaymentsCount = remember(state.allPaymentRequests) {
         state.allPaymentRequests.count { it.status == PaymentRequestStatus.PENDING }
     }
 
     BackHandler(
-        enabled = isAuthenticated && (state.showArchiveSheet || state.isInAdminPanel || state.isInLetterWorkspace)
+        enabled = isAuthenticated && (state.showArchiveSheet || isShowingAdminPanel || state.isInLetterWorkspace)
     ) {
         when {
             state.showArchiveSheet -> viewModel.setArchiveSheetVisible(false)
-            state.isInAdminPanel -> viewModel.closeAdminPanel()
+            isShowingAdminPanel -> viewModel.closeAdminPanel()
             state.isInStudio -> viewModel.returnToWizardFromStudio()
             state.isInLetterWorkspace && state.activeStep > 0 -> viewModel.previousStep()
             state.isInLetterWorkspace -> viewModel.returnToDashboard()
@@ -190,7 +191,7 @@ fun LetterHubAppRoot(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             navigationIcon = {
-                                if (state.isInAdminPanel) {
+                                if (isShowingAdminPanel) {
                                     IconButton(
                                         onClick = { viewModel.closeAdminPanel() },
                                         modifier = Modifier.testTag("nav_back_from_admin")
@@ -241,7 +242,7 @@ fun LetterHubAppRoot(
                             title = {
                                 Column {
                                     Text(
-                                        text = if (state.isInAdminPanel) {
+                                        text = if (isShowingAdminPanel) {
                                             stringResource(R.string.admin_panel_title)
                                         } else {
                                             stringResource(R.string.app_name)
@@ -250,7 +251,7 @@ fun LetterHubAppRoot(
                                     )
                                     Text(
                                         text = when {
-                                            state.isInAdminPanel -> stringResource(R.string.admin_panel_subtitle)
+                                            isShowingAdminPanel -> stringResource(R.string.admin_panel_subtitle)
                                             state.isInLetterWorkspace -> stringResource(R.string.brand_subtitle)
                                             else -> "Account Dashboard"
                                         },
@@ -260,7 +261,7 @@ fun LetterHubAppRoot(
                                 }
                             },
                             actions = {
-                                if (state.isInAdminPanel) {
+                                if (isShowingAdminPanel) {
                                     IconButton(
                                         onClick = { viewModel.logoutAccount() },
                                         modifier = Modifier
@@ -420,6 +421,8 @@ fun LetterHubAppRoot(
                         onOpenAdminPanel = { viewModel.openAdminPanel() },
                         onCreateLetterClick = { viewModel.openLetterWorkspace() },
                         onOpenSavedLettersClick = { viewModel.setArchiveSheetVisible(true) },
+                        showLetterFeeDialog = state.showLetterFeeDialog,
+                        onDismissLetterFeeDialog = { viewModel.dismissLetterFeeDialog() },
                         modifier = Modifier
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)

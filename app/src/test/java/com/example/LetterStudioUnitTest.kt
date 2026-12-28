@@ -526,15 +526,16 @@ class LetterStudioUnitTest {
     }
 
     @Test
-    fun `platform admin detection and auth role parsing behave accurately`() {
-        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("admin", false, "0712345678"))
-        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", true, "0712345678"))
-        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", false, "0616069692"))
-        assertTrue(com.example.model.isPlatformAdminRoleOrMobile("user", false, "+255616069692"))
-        assertFalse(com.example.model.isPlatformAdminRoleOrMobile("user", false, "0755123456"))
+    fun `database admin detection and auth role demotion behave accurately`() {
+        assertTrue(com.example.model.isDatabaseAdmin("admin", false))
+        assertTrue(com.example.model.isDatabaseAdmin("platform_admin", false))
+        assertTrue(com.example.model.isDatabaseAdmin("user", true))
+        // Phone number alone must never grant admin access if DB says user
+        assertFalse(com.example.model.isDatabaseAdmin("user", false))
+        assertFalse(com.example.model.isDatabaseAdmin("", false))
 
         val repo = LiveBackendRepository()
-        val parsed = repo.parseAuthSuccessBody(
+        val parsedAdmin = repo.parseAuthSuccessBody(
             rawBody = """
                 {
                   "token": "admin_jwt",
@@ -550,16 +551,75 @@ class LetterStudioUnitTest {
             fallbackName = "",
             fallbackMobile = "0616069692"
         )
-        assertEquals("platform_admin", parsed.role)
-        assertTrue(parsed.isAdmin)
+        assertEquals("platform_admin", parsedAdmin.role)
+        assertTrue(parsedAdmin.isAdmin)
 
-        val merged = repo.mergeAuthResults(
+        // Promotion from /me profile
+        val promoted = repo.mergeAuthResults(
             base = com.example.data.remote.RemoteAuthResult(role = "user", isAdmin = false),
-            profile = parsed
+            profile = parsedAdmin
         )
-        assertEquals("platform_admin", merged.role)
-        assertTrue(merged.isAdmin)
+        assertEquals("platform_admin", promoted.role)
+        assertTrue(promoted.isAdmin)
+
+        // Demotion from /me profile must revoke admin immediately
+        val parsedUser = repo.parseAuthSuccessBody(
+            rawBody = """
+                {
+                  "token": "user_jwt",
+                  "user": {
+                    "id": 1,
+                    "name": "Jastin Beda",
+                    "phone": "0616069692",
+                    "role": "user",
+                    "is_admin": false
+                  }
+                }
+            """.trimIndent(),
+            fallbackName = "",
+            fallbackMobile = "0616069692"
+        )
+        val demoted = repo.mergeAuthResults(
+            base = com.example.data.remote.RemoteAuthResult(role = "platform_admin", isAdmin = true),
+            profile = parsedUser
+        )
+        assertEquals("user", demoted.role)
+        assertFalse(demoted.isAdmin)
+    }
+
+    @Test
+    fun `daily free letter allowance and 500 TSh balance gate behave accurately`() {
+        assertEquals(500L, com.example.model.LETTER_COST_TSH)
+        val today = "2026-12-28"
+        val yesterday = "2026-12-27"
+
+        // Brand-new account with 0 balance gets 1 free letter today
+        val freshAccount = com.example.model.UserAccount(
+            mobileNumber = "0712345678",
+            fullName = "Asha Ali",
+            balanceTsh = 0L,
+            lastFreeLetterDate = ""
+        )
+        assertTrue(freshAccount.hasFreeLetterAvailableToday(today))
+        assertTrue(freshAccount.canCreateLetterToday(today))
+
+        // Account that used free letter yesterday gets a new free letter today
+        val nextDayAccount = freshAccount.copy(lastFreeLetterDate = yesterday, balanceTsh = 0L)
+        assertTrue(nextDayAccount.hasFreeLetterAvailableToday(today))
+        assertTrue(nextDayAccount.canCreateLetterToday(today))
+
+        // Used today with 0 or 499 balance -> blocked
+        val usedZeroBalance = freshAccount.copy(lastFreeLetterDate = today, balanceTsh = 0L)
+        assertFalse(usedZeroBalance.hasFreeLetterAvailableToday(today))
+        assertFalse(usedZeroBalance.canCreateLetterToday(today))
+
+        val usedLowBalance = freshAccount.copy(lastFreeLetterDate = today, balanceTsh = 499L)
+        assertFalse(usedLowBalance.hasFreeLetterAvailableToday(today))
+        assertFalse(usedLowBalance.canCreateLetterToday(today))
+
+        // Used today with >= 500 balance -> allowed (paid letter)
+        val usedFundedAccount = freshAccount.copy(lastFreeLetterDate = today, balanceTsh = 500L)
+        assertFalse(usedFundedAccount.hasFreeLetterAvailableToday(today))
+        assertTrue(usedFundedAccount.canCreateLetterToday(today))
     }
 }
-
-

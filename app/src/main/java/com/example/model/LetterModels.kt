@@ -256,6 +256,12 @@ const val HALOTEL_PAYMENT_NAME = "Jastin Beda"
 const val HALOTEL_NETWORK_NAME = "Halotel"
 const val MIN_TOPUP_AMOUNT_TSH = 500L
 const val MAX_TOPUP_AMOUNT_TSH = 10_000_000L
+const val LETTER_COST_TSH = 500L
+
+fun currentLocalDayKey(timeMillis: Long = System.currentTimeMillis()): String {
+    val formatter = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+    return formatter.format(java.util.Date(timeMillis))
+}
 
 data class TopUpPlan(
     val amountTsh: Long,
@@ -300,19 +306,14 @@ data class PaymentRequest(
     val serverSynced: Boolean = false
 )
 
-fun isPlatformAdminRoleOrMobile(role: String, serverIsAdmin: Boolean, mobileNumber: String): Boolean {
-    val normalizedRole = role.trim().lowercase()
+fun isDatabaseAdmin(role: String, serverIsAdmin: Boolean): Boolean {
     if (serverIsAdmin) return true
-    if (normalizedRole == "admin" ||
+    val normalizedRole = role.trim().lowercase(java.util.Locale.US)
+    return normalizedRole == "admin" ||
         normalizedRole == "superadmin" ||
         normalizedRole == "super_admin" ||
         normalizedRole == "platform_admin" ||
         normalizedRole == "owner"
-    ) {
-        return true
-    }
-    val digits = mobileNumber.filter { it.isDigit() }
-    return digits == "0616069692" || digits == "255616069692" || digits == "616069692"
 }
 
 data class UserAccount(
@@ -323,8 +324,15 @@ data class UserAccount(
     val remoteUserId: String = "",
     val authToken: String = "",
     val role: String = "user",
-    val isAdmin: Boolean = false
-)
+    val isAdmin: Boolean = false,
+    val lastFreeLetterDate: String = ""
+) {
+    fun hasFreeLetterAvailableToday(todayKey: String = currentLocalDayKey()): Boolean =
+        lastFreeLetterDate != todayKey
+
+    fun canCreateLetterToday(todayKey: String = currentLocalDayKey()): Boolean =
+        hasFreeLetterAvailableToday(todayKey) || balanceTsh >= LETTER_COST_TSH
+}
 
 data class WalletTransaction(
     val id: String,

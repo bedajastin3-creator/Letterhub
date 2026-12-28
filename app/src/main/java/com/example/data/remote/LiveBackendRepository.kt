@@ -446,11 +446,7 @@ class LiveBackendRepository(
     }
 
     internal fun mergeAuthResults(base: RemoteAuthResult, profile: RemoteAuthResult): RemoteAuthResult {
-        val mergedRole = when {
-            profile.role.isNotBlank() && !profile.role.equals("user", ignoreCase = true) -> profile.role
-            base.role.isNotBlank() -> base.role
-            else -> "user"
-        }
+        val mergedRole = profile.role.trim().ifBlank { base.role.trim().ifBlank { "user" } }
         return RemoteAuthResult(
             userId = profile.userId.ifBlank { base.userId },
             fullName = profile.fullName.ifBlank { base.fullName },
@@ -459,7 +455,7 @@ class LiveBackendRepository(
             balanceTsh = profile.balanceTsh ?: base.balanceTsh,
             authToken = profile.authToken.ifBlank { base.authToken },
             role = mergedRole,
-            isAdmin = base.isAdmin || profile.isAdmin
+            isAdmin = profile.isAdmin
         )
     }
 
