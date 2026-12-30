@@ -7,6 +7,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface JobsReportApiService {
@@ -33,6 +34,45 @@ interface JobsReportApiService {
     suspend fun deductWallet(
         @Header("Authorization") authorization: String,
         @Body request: WalletAmountRequest
+    ): Response<ResponseBody>
+
+    @POST("api/payments/submit")
+    suspend fun submitPayment(
+        @Header("Authorization") authorization: String,
+        @Body request: SubmitPaymentRequestDto
+    ): Response<ResponseBody>
+
+    @POST("api/user/payments/request")
+    suspend fun submitPaymentRequest(
+        @Header("Authorization") authorization: String,
+        @Body request: SubmitPaymentRequestDto
+    ): Response<ResponseBody>
+
+    @GET("api/user/payments/me")
+    suspend fun getMyPayments(
+        @Header("Authorization") authorization: String
+    ): Response<ResponseBody>
+
+    @GET("api/admin/payments")
+    suspend fun getAdminPayments(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String = "",
+        @Query("search") search: String = "",
+        @Query("limit") limit: Int = 100
+    ): Response<ResponseBody>
+
+    @POST("api/admin/payments/{id}/approve")
+    suspend fun approvePayment(
+        @Header("Authorization") authorization: String,
+        @Path("id") id: String,
+        @Body request: ReviewPaymentRequestDto
+    ): Response<ResponseBody>
+
+    @POST("api/admin/payments/{id}/reject")
+    suspend fun rejectPayment(
+        @Header("Authorization") authorization: String,
+        @Path("id") id: String,
+        @Body request: ReviewPaymentRequestDto
     ): Response<ResponseBody>
 
     @GET("api/simulate-jobs")

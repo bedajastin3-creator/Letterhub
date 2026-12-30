@@ -10,6 +10,10 @@ import com.example.model.AtsAnalysis
 import com.example.model.ExperienceMatchType
 import com.example.model.GeneratedLetterPackage
 import com.example.model.JobInfo
+import com.example.model.MAX_TOPUP_AMOUNT_TSH
+import com.example.model.MIN_TOPUP_AMOUNT_TSH
+import com.example.model.PaymentRequest
+import com.example.model.PaymentRequestStatus
 import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.RegionalStandard
@@ -299,6 +303,315 @@ class LiveBackendRepository(
             rawBody = response.body()?.string(),
             mobileNumber = mobileNumber,
             fallbackIsDebit = true
+        )
+    }
+
+    suspend fun submitPaymentRequest(
+        token: String,
+        amountTsh: Long,
+        payerName: String,
+        senderPhoneOrAgent: String,
+        paymentMethod: String = "Halotel"
+    ): PaymentRequest {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in to submit a payment request.")
+        }
+        if (amountTsh < MIN_TOPUP_AMOUNT_TSH || amountTsh > MAX_TOPUP_AMOUNT_TSH) {
+            throw IllegalArgumentException("Kiasi cha malipo kiwe kati ya TSh 500 na TSh 10,000,000.")
+        }
+        val cleanPayer = payerName.trim().take(80)
+        if (cleanPayer.length < 2) {
+            throw IllegalArgumentException("Weka jina ulilotumia kulipia.")
+        }
+        val cleanSender = senderPhoneOrAgent.trim().take(60)
+        val allowedSenderPattern = Regex("^[A-Za-z0-9+\\-\\s/]+$")
+        if (cleanSender.length < 4 || !allowedSenderPattern.matches(cleanSender)) {
+            throw IllegalArgumentException("Weka namba sahihi ya simu au wakala.")
+        }
+        val dto = SubmitPaymentRequestDto(
+            amountTsh = amountTsh,
+            payerName = cleanPayer,
+            senderPhoneOrAgent = cleanSender,
+            paymentMethod = paymentMethod.trim().ifBlank { "Halotel" }.take(32)
+        )
+        val bearer = "Bearer $cleanToken"
+        var response = api.submitPayment(authorization = bearer, request = dto)
+        if (response.code() == 404 || response.code() == 405) {
+            // Fallback to the companion route if /api/payments/submit is not deployed yet
+            response = api.submitPaymentRequest(authorization = bearer, request = dto)
+        }
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Imeshindikana kutuma ombi la malipo (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseSinglePaymentResponseBody(
+            rawBody = response.body()?.string(),
+            fallbackAmountTsh = amountTsh,
+            fallbackPayerName = cleanPayer,
+            fallbackSender = cleanSender,
+            fallbackMethod = dto.paymentMethod
+        ) ?: throw IllegalStateException("Server did not confirm the saved payment request.")
+    }
+
+    suspend fun fetchMyPaymentRequests(token: String): List<PaymentRequest> {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in to view your payment requests.")
+        }
+        val response = api.getMyPayments(authorization = "Bearer $cleanToken")
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Your session has expired. Please log in again."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Unable to load payment requests (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parsePaymentListResponseBody(response.body()?.string())
+    }
+
+    suspend fun fetchAdminPaymentRequests(
+        token: String,
+        status: String = "",
+        search: String = "",
+        limit: Int = 100
+    ): List<PaymentRequest> {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in as an admin to view payment requests.")
+        }
+        val response = api.getAdminPayments(
+            authorization = "Bearer $cleanToken",
+            status = status.trim(),
+            search = search.trim(),
+            limit = limit.coerceIn(1, 500)
+        )
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Admin authorization required."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Unable to load admin payments (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parsePaymentListResponseBody(response.body()?.string())
+    }
+
+    suspend fun approvePaymentRequest(
+        token: String,
+        requestId: String,
+        reviewNote: String = ""
+    ): PaymentRequest {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in as an admin to approve payments.")
+        }
+        val cleanNote = reviewNote.trim().take(200).ifBlank { null }
+        val response = api.approvePayment(
+            authorization = "Bearer $cleanToken",
+            id = requestId.trim(),
+            request = ReviewPaymentRequestDto(note = cleanNote, reviewNote = cleanNote)
+        )
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Admin authorization required."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Failed to approve payment (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseSinglePaymentResponseBody(
+            rawBody = response.body()?.string(),
+            fallbackId = requestId,
+            fallbackStatus = PaymentRequestStatus.APPROVED
+        ) ?: throw IllegalStateException("Server did not return approved payment details.")
+    }
+
+    suspend fun rejectPaymentRequest(
+        token: String,
+        requestId: String,
+        reviewNote: String = ""
+    ): PaymentRequest {
+        val cleanToken = normalizeBearerToken(token)
+        if (cleanToken.isBlank()) {
+            throw UnauthorizedAuthException("Please sign in as an admin to reject payments.")
+        }
+        val cleanNote = reviewNote.trim().take(200).ifBlank { null }
+        val response = api.rejectPayment(
+            authorization = "Bearer $cleanToken",
+            id = requestId.trim(),
+            request = ReviewPaymentRequestDto(note = cleanNote, reviewNote = cleanNote)
+        )
+        if (response.code() == 401 || response.code() == 403) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Admin authorization required."
+            throw UnauthorizedAuthException(err)
+        }
+        if (!response.isSuccessful) {
+            val err = parseErrorBody(response.errorBody()?.string())
+                ?: "Failed to reject payment (HTTP ${response.code()})."
+            throw IllegalStateException(err)
+        }
+        return parseSinglePaymentResponseBody(
+            rawBody = response.body()?.string(),
+            fallbackId = requestId,
+            fallbackStatus = PaymentRequestStatus.REJECTED
+        ) ?: throw IllegalStateException("Server did not return rejected payment details.")
+    }
+
+    internal fun parseSinglePaymentResponseBody(
+        rawBody: String?,
+        fallbackId: String = "",
+        fallbackAmountTsh: Long = 0L,
+        fallbackPayerName: String = "",
+        fallbackSender: String = "",
+        fallbackMethod: String = "Halotel",
+        fallbackStatus: PaymentRequestStatus = PaymentRequestStatus.PENDING
+    ): PaymentRequest? {
+        if (rawBody.isNullOrBlank()) {
+            return if (fallbackId.isNotBlank()) {
+                PaymentRequest(
+                    id = fallbackId,
+                    userMobile = "",
+                    userFullName = "",
+                    amountTsh = fallbackAmountTsh,
+                    payerName = fallbackPayerName,
+                    senderPhoneOrAgent = fallbackSender,
+                    paymentMethod = fallbackMethod,
+                    status = fallbackStatus,
+                    serverSynced = true
+                )
+            } else {
+                null
+            }
+        }
+        val root = runCatching { jsonMapAdapter.fromJson(rawBody) }.getOrNull() ?: return null
+        val successValue = root["success"]
+        if (successValue == false || (successValue is String && successValue.equals("false", ignoreCase = true))) {
+            val err = extractErrorFromMap(root)
+            if (err.isNotBlank()) throw IllegalStateException(err)
+        }
+        val topError = asCleanString(root["error"])
+        if (topError.isNotBlank()) {
+            throw IllegalStateException(topError)
+        }
+        val dataMap = asMap(root["data"])
+        val paymentMap = asMap(root["payment"])
+            ?: asMap(root["request"])
+            ?: asMap(root["paymentRequest"])
+            ?: asMap(dataMap?.get("payment"))
+            ?: asMap(dataMap?.get("request"))
+            ?: asMap(dataMap?.get("paymentRequest"))
+            ?: dataMap
+            ?: root
+        return parsePaymentMap(
+            map = paymentMap,
+            fallbackId = fallbackId,
+            fallbackAmountTsh = fallbackAmountTsh,
+            fallbackPayerName = fallbackPayerName,
+            fallbackSender = fallbackSender,
+            fallbackMethod = fallbackMethod,
+            fallbackStatus = fallbackStatus
+        )
+    }
+
+    internal fun parsePaymentListResponseBody(rawBody: String?): List<PaymentRequest> {
+        if (rawBody.isNullOrBlank()) return emptyList()
+        val root = runCatching { jsonMapAdapter.fromJson(rawBody) }.getOrNull() ?: return emptyList()
+        val successValue = root["success"]
+        if (successValue == false || (successValue is String && successValue.equals("false", ignoreCase = true))) {
+            val err = extractErrorFromMap(root)
+            if (err.isNotBlank()) throw IllegalStateException(err)
+        }
+        val topError = asCleanString(root["error"])
+        if (topError.isNotBlank()) {
+            throw IllegalStateException(topError)
+        }
+        val dataMap = asMap(root["data"])
+        val containers = listOfNotNull(root, dataMap)
+        val rawList: List<*> = containers.firstNotNullOfOrNull { map ->
+            (map["payments"] as? List<*>)
+                ?: (map["requests"] as? List<*>)
+                ?: (map["paymentRequests"] as? List<*>)
+                ?: (map["payment_requests"] as? List<*>)
+                ?: (map["items"] as? List<*>)
+                ?: (map["rows"] as? List<*>)
+                ?: (map["data"] as? List<*>)
+        }.orEmpty()
+        return rawList.mapNotNull { item ->
+            val map = asMap(item) ?: return@mapNotNull null
+            parsePaymentMap(map)
+        }.sortedByDescending { it.createdAtMillis }
+    }
+
+    private fun parsePaymentMap(
+        map: Map<String, Any?>,
+        fallbackId: String = "",
+        fallbackAmountTsh: Long = 0L,
+        fallbackPayerName: String = "",
+        fallbackSender: String = "",
+        fallbackMethod: String = "Halotel",
+        fallbackStatus: PaymentRequestStatus = PaymentRequestStatus.PENDING
+    ): PaymentRequest? {
+        val id = firstNonBlankInMaps(listOf(map), "id", "_id", "paymentId", "payment_id", "requestId", "request_id")
+            .ifBlank { fallbackId }
+        if (id.isBlank()) return null
+
+        val amount = firstBalanceInMaps(listOf(map), "amountTsh", "amount_tsh", "amount")
+            ?: fallbackAmountTsh
+        val userMobile = firstNonBlankInMaps(
+            listOf(map),
+            "userMobile", "user_mobile", "mobile", "phone", "userPhone", "user_phone"
+        )
+        val userFullName = firstNonBlankInMaps(
+            listOf(map),
+            "userFullName", "user_full_name", "userName", "user_name", "fullName", "full_name"
+        )
+        val userRemoteId = firstNonBlankInMaps(listOf(map), "userId", "user_id", "userRemoteId", "user_remote_id")
+        val payerName = firstNonBlankInMaps(listOf(map), "payerName", "payer_name")
+            .ifBlank { fallbackPayerName }
+        val sender = firstNonBlankInMaps(
+            listOf(map),
+            "senderPhoneOrAgent", "sender_phone_or_agent", "senderPhone", "sender_phone", "sender"
+        ).ifBlank { fallbackSender }
+        val method = firstNonBlankInMaps(listOf(map), "paymentMethod", "payment_method", "method")
+            .ifBlank { fallbackMethod }
+        val statusRaw = firstNonBlankInMaps(listOf(map), "status")
+        val status = if (statusRaw.isNotBlank()) PaymentRequestStatus.fromStored(statusRaw) else fallbackStatus
+        val createdAt = map["createdAtMillis"] ?: map["created_at_millis"] ?: map["createdAt"] ?: map["created_at"]
+        val createdAtMillis = if (createdAt != null) parseAnyTimestampMillis(createdAt) else System.currentTimeMillis()
+        val reviewedAt = map["reviewedAtMillis"] ?: map["reviewed_at_millis"] ?: map["reviewedAt"] ?: map["reviewed_at"]
+        val reviewedAtMillis = if (reviewedAt != null) parseAnyTimestampMillis(reviewedAt) else null
+        val reviewedBy = firstNonBlankInMaps(listOf(map), "reviewedBy", "reviewed_by", "approvedBy", "approved_by")
+        val reviewNote = firstNonBlankInMaps(listOf(map), "reviewNote", "review_note", "note", "reason")
+        return PaymentRequest(
+            id = id,
+            userMobile = userMobile,
+            userFullName = userFullName,
+            userRemoteId = userRemoteId,
+            amountTsh = amount,
+            payerName = payerName,
+            senderPhoneOrAgent = sender,
+            paymentMethod = method,
+            status = status,
+            createdAtMillis = createdAtMillis,
+            reviewedAtMillis = reviewedAtMillis,
+            reviewedBy = reviewedBy,
+            reviewNote = reviewNote,
+            serverSynced = true
         )
     }
 

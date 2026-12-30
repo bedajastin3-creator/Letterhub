@@ -717,4 +717,74 @@ class LetterStudioUnitTest {
         assertEquals("Dereva", com.example.model.suggestSwahiliJobTitle("Driver"))
         assertEquals("Afisa Mauzo", com.example.model.suggestSwahiliJobTitle("Sales Officer"))
     }
+
+    @Test
+    fun `live payment response parser handles submit and admin list JSON payloads cleanly`() {
+        val repo = LiveBackendRepository()
+        val submitted = repo.parseSinglePaymentResponseBody(
+            rawBody = """
+                {
+                  "success": true,
+                  "message": "Payment request submitted. Awaiting admin approval.",
+                  "payment": {
+                    "id": "pay_srv_001",
+                    "user_id": "42",
+                    "user_full_name": "Juma Hassan",
+                    "user_mobile": "0712345678",
+                    "payer_name": "Juma H. Ally",
+                    "sender_phone_or_agent": "0621123456",
+                    "amount_tsh": 5000,
+                    "payment_method": "Halotel",
+                    "status": "PENDING",
+                    "created_at": "2026-12-30T10:15:00Z",
+                    "server_synced": 1
+                  }
+                }
+            """.trimIndent()
+        )
+        assertEquals("pay_srv_001", submitted?.id)
+        assertEquals("42", submitted?.userRemoteId)
+        assertEquals("Juma Hassan", submitted?.userFullName)
+        assertEquals("0712345678", submitted?.userMobile)
+        assertEquals("Juma H. Ally", submitted?.payerName)
+        assertEquals("0621123456", submitted?.senderPhoneOrAgent)
+        assertEquals(5000L, submitted?.amountTsh)
+        assertEquals("Halotel", submitted?.paymentMethod)
+        assertEquals(com.example.model.PaymentRequestStatus.PENDING, submitted?.status)
+        assertTrue(submitted?.serverSynced == true)
+
+        val list = repo.parsePaymentListResponseBody(
+            rawBody = """
+                {
+                  "payments": [
+                    {
+                      "id": "pay_srv_002",
+                      "userFullName": "Amina Ali",
+                      "userMobile": "0755000111",
+                      "payerName": "Amina Ali",
+                      "senderPhoneOrAgent": "0622000111",
+                      "amountTsh": 10000,
+                      "status": "APPROVED",
+                      "reviewedBy": "Admin",
+                      "reviewNote": "Verified Halotel SMS",
+                      "createdAt": 1700009000000
+                    }
+                  ]
+                }
+            """.trimIndent()
+        )
+        assertEquals(1, list.size)
+        assertEquals("pay_srv_002", list.first().id)
+        assertEquals(com.example.model.PaymentRequestStatus.APPROVED, list.first().status)
+        assertEquals("Verified Halotel SMS", list.first().reviewNote)
+        assertEquals(10_000L, list.first().amountTsh)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `live payment response parser throws server error when request fails`() {
+        val repo = LiveBackendRepository()
+        repo.parseSinglePaymentResponseBody(
+            rawBody = """{ "error": "You already have 5 pending payment requests. Please wait for admin review." }"""
+        )
+    }
 }

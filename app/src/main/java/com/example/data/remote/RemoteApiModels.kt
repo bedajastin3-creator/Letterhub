@@ -165,6 +165,20 @@ data class WalletAmountRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class SubmitPaymentRequestDto(
+    @Json(name = "amountTsh") val amountTsh: Long,
+    @Json(name = "payerName") val payerName: String,
+    @Json(name = "senderPhoneOrAgent") val senderPhoneOrAgent: String,
+    @Json(name = "paymentMethod") val paymentMethod: String = "Halotel"
+)
+
+@JsonClass(generateAdapter = true)
+data class ReviewPaymentRequestDto(
+    @Json(name = "note") val note: String? = null,
+    @Json(name = "reviewNote") val reviewNote: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class RemoteWalletDto(
     val balance: Double? = null,
     val balanceTsh: Double? = null,

@@ -86,6 +86,34 @@ interface LetterDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPaymentRequest(request: PaymentRequestEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPaymentRequest(request: PaymentRequestEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPaymentRequests(requests: List<PaymentRequestEntity>)
+
+    @Query("DELETE FROM payment_requests WHERE userMobile = :mobile AND serverSynced = 1")
+    suspend fun deleteSyncedPaymentRequestsForUser(mobile: String)
+
+    @Query("DELETE FROM payment_requests WHERE serverSynced = 1")
+    suspend fun deleteAllSyncedPaymentRequests()
+
+    @Transaction
+    suspend fun replaceSyncedPaymentRequestsForUser(mobile: String, requests: List<PaymentRequestEntity>) {
+        deleteSyncedPaymentRequestsForUser(mobile)
+        if (requests.isNotEmpty()) {
+            upsertPaymentRequests(requests)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllSyncedPaymentRequests(requests: List<PaymentRequestEntity>) {
+        deleteAllSyncedPaymentRequests()
+        if (requests.isNotEmpty()) {
+            upsertPaymentRequests(requests)
+        }
+    }
+
     @Query(
         """
         UPDATE payment_requests

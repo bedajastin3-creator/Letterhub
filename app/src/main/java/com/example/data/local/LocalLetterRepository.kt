@@ -365,6 +365,32 @@ class LocalLetterRepository(private val dao: LetterDao) {
         dao.markPaymentRequestServerSynced(requestId, synced)
     }
 
+    suspend fun upsertRemotePaymentRequest(request: PaymentRequest) {
+        dao.upsertPaymentRequest(request.copy(serverSynced = true).toEntity())
+    }
+
+    suspend fun syncUserPaymentRequestsFromServer(mobileNumber: String, requests: List<PaymentRequest>) {
+        val cleanMobile = PasswordHasher.normalizeMobileNumber(mobileNumber)
+        val entities = requests.map { req ->
+            val resolvedMobile = req.userMobile.ifBlank { cleanMobile }
+            req.copy(
+                userMobile = PasswordHasher.normalizeMobileNumber(resolvedMobile).ifBlank { cleanMobile },
+                serverSynced = true
+            ).toEntity()
+        }
+        dao.replaceSyncedPaymentRequestsForUser(cleanMobile, entities)
+    }
+
+    suspend fun syncAllPaymentRequestsFromServer(requests: List<PaymentRequest>) {
+        val entities = requests.map { req ->
+            req.copy(
+                userMobile = PasswordHasher.normalizeMobileNumber(req.userMobile).ifBlank { req.userMobile },
+                serverSynced = true
+            ).toEntity()
+        }
+        dao.replaceAllSyncedPaymentRequests(entities)
+    }
+
     suspend fun rejectPaymentRequest(
         requestId: String,
         reviewedBy: String,
@@ -379,6 +405,23 @@ class LocalLetterRepository(private val dao: LetterDao) {
         ) ?: return Result.failure(IllegalStateException("This payment request has already been processed or could not be found."))
         return Result.success(rejected.toDomain())
     }
+
+    private fun PaymentRequest.toEntity(): PaymentRequestEntity = PaymentRequestEntity(
+        id = id,
+        userMobile = userMobile,
+        userFullName = userFullName,
+        userRemoteId = userRemoteId,
+        amountTsh = amountTsh,
+        payerName = payerName,
+        senderPhoneOrAgent = senderPhoneOrAgent,
+        paymentMethod = paymentMethod,
+        status = status.name,
+        createdAtMillis = createdAtMillis,
+        reviewedAtMillis = reviewedAtMillis,
+        reviewedBy = reviewedBy,
+        reviewNote = reviewNote,
+        serverSynced = serverSynced
+    )
 
     private fun PaymentRequestEntity.toDomain(): PaymentRequest = PaymentRequest(
         id = id,

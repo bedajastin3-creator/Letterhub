@@ -365,6 +365,9 @@ fun LetterHubAppRoot(
                         onRejectRequest = { id, note, onResult ->
                             viewModel.rejectPaymentRequest(id, note, onResult)
                         },
+                        onRefresh = {
+                            viewModel.refreshAdminPayments(silent = false)
+                        },
                         modifier = Modifier
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)

@@ -278,6 +278,9 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 )
             }
             refreshWallet(silent = true)
+            if (savedAccount.isAdmin) {
+                refreshAdminPayments(silent = true)
+            }
         } catch (e: CancellationException) {
             isRestoringFromToken = false
             throw e
@@ -513,6 +516,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         walletTransactions = snapshot.transactions
                     )
                 }
+                refreshUserPayments(silent = true)
+                if (account.isAdmin) {
+                    refreshAdminPayments(silent = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: UnauthorizedAuthException) {
@@ -688,6 +695,56 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
     }
 
+    fun refreshUserPayments(silent: Boolean = false) {
+        val account = _uiState.value.currentAccount ?: return
+        val token = authTokenStore.getToken().ifBlank { account.authToken }
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                val remoteList = liveBackend.fetchMyPaymentRequests(token)
+                repository.syncUserPaymentRequestsFromServer(account.mobileNumber, remoteList)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Failed to refresh user payments from server", err)
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(snackbarMessage = err.message ?: "Unable to refresh payments from server.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshAdminPayments(silent: Boolean = false) {
+        val admin = _uiState.value.currentAccount ?: return
+        if (!admin.isAdmin) return
+        val token = authTokenStore.getToken().ifBlank { admin.authToken }
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            if (!silent) {
+                _uiState.update { it.copy(isAdminActionBusy = true) }
+            }
+            runCatching {
+                val remoteList = liveBackend.fetchAdminPaymentRequests(token = token, limit = 100)
+                repository.syncAllPaymentRequestsFromServer(remoteList)
+                if (!silent) {
+                    _uiState.update { it.copy(isAdminActionBusy = false) }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Failed to refresh admin payments from server", err)
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            snackbarMessage = err.message ?: "Unable to load payments from server."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun submitPaymentRequest(
         amountTsh: Long,
         payerName: String,
@@ -699,19 +756,42 @@ class LetterStudioViewModel @JvmOverloads constructor(
             onResult(Result.failure(IllegalStateException("Tafadhali ingia kwenye akaunti kwanza.")))
             return
         }
+        val token = authTokenStore.getToken().ifBlank { account.authToken }
+        if (token.isBlank()) {
+            onResult(Result.failure(IllegalStateException("Muda wa kuingia umeisha. Tafadhali ingia tena ili kutuma malipo.")))
+            return
+        }
         viewModelScope.launch {
-            val res = repository.submitPaymentRequest(
-                account = account,
-                amountTsh = amountTsh,
-                payerName = payerName,
-                senderPhoneOrAgent = senderPhoneOrAgent
-            )
+            val res = runCatching {
+                val created = liveBackend.submitPaymentRequest(
+                    token = token,
+                    amountTsh = amountTsh,
+                    payerName = payerName,
+                    senderPhoneOrAgent = senderPhoneOrAgent,
+                    paymentMethod = "Halotel"
+                )
+                val normalized = created.copy(
+                    userMobile = created.userMobile.ifBlank { account.mobileNumber },
+                    userFullName = created.userFullName.ifBlank { account.fullName },
+                    userRemoteId = created.userRemoteId.ifBlank { account.remoteUserId },
+                    serverSynced = true
+                )
+                repository.upsertRemotePaymentRequest(normalized)
+                normalized
+            }
             res.onSuccess { req ->
                 _uiState.update {
                     it.copy(
-                        snackbarMessage = "Ombi la malipo la ${PasswordHasher.formatTsh(req.amountTsh)} limewasilishwa. Subiri dk 5 hadi 10 kwa uthibitisho."
+                        snackbarMessage = "Ombi la malipo la ${PasswordHasher.formatTsh(req.amountTsh)} limetumwa kwenye database. Subiri dk 5 hadi 10 kwa uthibitisho."
                     )
                 }
+                refreshUserPayments(silent = true)
+                if (account.isAdmin) {
+                    refreshAdminPayments(silent = true)
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.e(TAG, "Live payment submission failed", err)
             }
             onResult(res)
         }
@@ -731,6 +811,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 showArchiveSheet = false
             )
         }
+        refreshAdminPayments(silent = false)
     }
 
     fun closeAdminPanel() {
@@ -747,82 +828,51 @@ class LetterStudioViewModel @JvmOverloads constructor(
             onResult(Result.failure(SecurityException("Only platform administrators can approve payments.")))
             return
         }
+        val adminToken = authTokenStore.getToken().ifBlank { admin.authToken }
+        if (adminToken.isBlank()) {
+            onResult(Result.failure(IllegalStateException("Admin session expired. Please sign in again.")))
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isAdminActionBusy = true) }
             try {
-                val pending = repository.findPaymentRequest(requestId)
-                if (pending == null) {
-                    _uiState.update { it.copy(isAdminActionBusy = false) }
-                    onResult(Result.failure(IllegalStateException("Payment request not found.")))
-                    return@launch
-                }
-                if (pending.status != com.example.model.PaymentRequestStatus.PENDING) {
-                    _uiState.update { it.copy(isAdminActionBusy = false) }
-                    onResult(Result.failure(IllegalStateException("This payment has already been reviewed.")))
-                    return@launch
-                }
-
-                val isSameAsSignedInAdmin =
-                    PasswordHasher.normalizeMobileNumber(pending.userMobile) ==
-                        PasswordHasher.normalizeMobileNumber(admin.mobileNumber)
-                val adminToken = authTokenStore.getToken().ifBlank { admin.authToken }
-
-                var syncedToServer = false
-                var creditLocal = true
-                if (isSameAsSignedInAdmin && adminToken.isNotBlank()) {
-                    runCatching {
-                        val snapshot = liveBackend.topUpWallet(
-                            token = adminToken,
-                            mobileNumber = admin.mobileNumber,
-                            amountTsh = pending.amountTsh,
-                            description = "Halotel Payment Approved (${pending.payerName})"
-                        )
-                        syncedToServer = true
-                        if (snapshot.balanceTsh != null) {
-                            repository.syncWalletSnapshot(
-                                mobileNumber = admin.mobileNumber,
-                                balanceTsh = snapshot.balanceTsh,
-                                transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
-                                replaceTransactions = snapshot.transactions.isNotEmpty()
-                            )
-                            creditLocal = false
-                        }
-                    }.onFailure { err ->
-                        Log.w(TAG, "Server wallet topup skipped/failed during admin approval; crediting local ledger", err)
-                    }
-                }
-
-                val approvedRes = repository.approvePaymentRequest(
+                val approved = liveBackend.approvePaymentRequest(
+                    token = adminToken,
                     requestId = requestId,
-                    reviewedBy = admin.fullName.ifBlank { admin.mobileNumber },
-                    reviewNote = reviewNote,
-                    creditLocalBalance = creditLocal,
-                    serverSynced = syncedToServer
+                    reviewNote = reviewNote
                 )
-                approvedRes.onSuccess { approved ->
-                    _uiState.update {
-                        it.copy(
-                            isAdminActionBusy = false,
-                            snackbarMessage = buildString {
-                                append("Approved ${PasswordHasher.formatTsh(approved.amountTsh)} for ${approved.userFullName}")
-                                if (syncedToServer) append(" (server synced)")
-                            }
-                        )
-                    }
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isAdminActionBusy = false,
-                            snackbarMessage = err.message ?: "Unable to approve payment."
-                        )
-                    }
+                val existing = repository.findPaymentRequest(requestId)
+                val merged = approved.copy(
+                    userMobile = approved.userMobile.ifBlank { existing?.userMobile.orEmpty() },
+                    userFullName = approved.userFullName.ifBlank { existing?.userFullName.orEmpty() },
+                    amountTsh = if (approved.amountTsh > 0L) approved.amountTsh else existing?.amountTsh ?: 0L,
+                    payerName = approved.payerName.ifBlank { existing?.payerName.orEmpty() },
+                    senderPhoneOrAgent = approved.senderPhoneOrAgent.ifBlank { existing?.senderPhoneOrAgent.orEmpty() },
+                    status = com.example.model.PaymentRequestStatus.APPROVED,
+                    reviewedBy = approved.reviewedBy.ifBlank { admin.fullName.ifBlank { admin.mobileNumber } },
+                    reviewNote = approved.reviewNote.ifBlank { reviewNote.trim() },
+                    serverSynced = true
+                )
+                repository.upsertRemotePaymentRequest(merged)
+                _uiState.update {
+                    it.copy(
+                        isAdminActionBusy = false,
+                        snackbarMessage = "Approved ${PasswordHasher.formatTsh(merged.amountTsh)} for ${merged.userFullName.ifBlank { merged.payerName }} (live DB)"
+                    )
                 }
-                onResult(approvedRes)
+                refreshAdminPayments(silent = true)
+                refreshWallet(silent = true)
+                onResult(Result.success(merged))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Admin approval failed", e)
-                _uiState.update { it.copy(isAdminActionBusy = false) }
+                Log.e(TAG, "Live admin approval failed", e)
+                _uiState.update {
+                    it.copy(
+                        isAdminActionBusy = false,
+                        snackbarMessage = e.message ?: "Unable to approve payment on server."
+                    )
+                }
                 onResult(Result.failure(e))
             }
         }
@@ -838,35 +888,50 @@ class LetterStudioViewModel @JvmOverloads constructor(
             onResult(Result.failure(SecurityException("Only platform administrators can reject payments.")))
             return
         }
+        val adminToken = authTokenStore.getToken().ifBlank { admin.authToken }
+        if (adminToken.isBlank()) {
+            onResult(Result.failure(IllegalStateException("Admin session expired. Please sign in again.")))
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isAdminActionBusy = true) }
             try {
-                val res = repository.rejectPaymentRequest(
+                val rejected = liveBackend.rejectPaymentRequest(
+                    token = adminToken,
                     requestId = requestId,
-                    reviewedBy = admin.fullName.ifBlank { admin.mobileNumber },
                     reviewNote = reviewNote
                 )
-                res.onSuccess { rejected ->
-                    _uiState.update {
-                        it.copy(
-                            isAdminActionBusy = false,
-                            snackbarMessage = "Rejected ${PasswordHasher.formatTsh(rejected.amountTsh)} request from ${rejected.userFullName}"
-                        )
-                    }
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isAdminActionBusy = false,
-                            snackbarMessage = err.message ?: "Unable to reject payment."
-                        )
-                    }
+                val existing = repository.findPaymentRequest(requestId)
+                val merged = rejected.copy(
+                    userMobile = rejected.userMobile.ifBlank { existing?.userMobile.orEmpty() },
+                    userFullName = rejected.userFullName.ifBlank { existing?.userFullName.orEmpty() },
+                    amountTsh = if (rejected.amountTsh > 0L) rejected.amountTsh else existing?.amountTsh ?: 0L,
+                    payerName = rejected.payerName.ifBlank { existing?.payerName.orEmpty() },
+                    senderPhoneOrAgent = rejected.senderPhoneOrAgent.ifBlank { existing?.senderPhoneOrAgent.orEmpty() },
+                    status = com.example.model.PaymentRequestStatus.REJECTED,
+                    reviewedBy = rejected.reviewedBy.ifBlank { admin.fullName.ifBlank { admin.mobileNumber } },
+                    reviewNote = rejected.reviewNote.ifBlank { reviewNote.trim() },
+                    serverSynced = true
+                )
+                repository.upsertRemotePaymentRequest(merged)
+                _uiState.update {
+                    it.copy(
+                        isAdminActionBusy = false,
+                        snackbarMessage = "Rejected ${PasswordHasher.formatTsh(merged.amountTsh)} request from ${merged.userFullName.ifBlank { merged.payerName }}"
+                    )
                 }
-                onResult(res)
+                refreshAdminPayments(silent = true)
+                onResult(Result.success(merged))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Admin rejection failed", e)
-                _uiState.update { it.copy(isAdminActionBusy = false) }
+                Log.e(TAG, "Live admin rejection failed", e)
+                _uiState.update {
+                    it.copy(
+                        isAdminActionBusy = false,
+                        snackbarMessage = e.message ?: "Unable to reject payment on server."
+                    )
+                }
                 onResult(Result.failure(e))
             }
         }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -98,6 +99,7 @@ fun AdminPaymentsScreen(
     isActionBusy: Boolean,
     onApproveRequest: (requestId: String, note: String, onResult: (Result<PaymentRequest>) -> Unit) -> Unit,
     onRejectRequest: (requestId: String, note: String, onResult: (Result<PaymentRequest>) -> Unit) -> Unit,
+    onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(AdminPaymentFilter.PENDING) }
@@ -184,10 +186,22 @@ fun AdminPaymentsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Approving a payment updates the user's dashboard balance immediately. Requests on this device are stored in local app storage; when server admin endpoints are connected, approvals also sync remotely.",
+                            text = "Connected live to your server database. Approving a payment credits the user's wallet on the server immediately.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = onRefresh,
+                            enabled = !isActionBusy,
+                            modifier = Modifier.testTag("btn_admin_refresh_payments")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh payments",
+                                tint = RoyalBlue
+                            )
+                        }
                     }
                 }
             }
