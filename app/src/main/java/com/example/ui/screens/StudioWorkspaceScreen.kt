@@ -456,7 +456,7 @@ private fun DocumentStandardStrip(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "A4 • Arial 14 pt • 1.5 cm Margins • 1.2 Spacing • ${if (pageCount == 1) "1 Page" else "$pageCount Pages"}",
+                    text = "A4 • Arial 15 pt • 8 mm Margins • 1.25 Spacing • ${if (pageCount == 1) "1 Page" else "$pageCount Pages"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )

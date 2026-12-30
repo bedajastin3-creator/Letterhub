@@ -299,15 +299,15 @@ data class ParsedLetter(
 )
 
 enum class MarginSize(val label: String) {
-    COMPACT("Narrow (1.5 cm)"),
-    STANDARD("Standard Word (1.5 cm)"),
-    WIDE("Balanced (1.8 cm)")
+    COMPACT("Compact (8 mm)"),
+    STANDARD("Standard A4 (8 mm)"),
+    WIDE("Balanced (8 mm)")
 }
 
 enum class FontScale(val label: String) {
-    SMALL("Arial 14 pt"),
-    MEDIUM("Arial 14 pt (Standard)"),
-    LARGE("Arial 14 pt (Clear)")
+    SMALL("Arial 15 pt"),
+    MEDIUM("Arial 15 pt (Standard)"),
+    LARGE("Arial 15 pt (Clear)")
 }
 
 enum class AccentPalette(val label: String, val hex: Long) {

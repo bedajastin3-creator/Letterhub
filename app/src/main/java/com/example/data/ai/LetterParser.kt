@@ -754,7 +754,14 @@ object LetterParser {
             Regex("\\bPlease do not hesitate to contact me if you need any further information\\.", RegexOption.IGNORE_CASE) to "",
             Regex("\\b(?:Additionally|Furthermore|Moreover), I would like to (?:mention|note|state) that\\s+", RegexOption.IGNORE_CASE) to "",
             Regex("\\bAs a dedicated and highly motivated (?:individual|professional),\\s*", RegexOption.IGNORE_CASE) to "",
-            Regex("\\bI am a hardworking and self-motivated (?:individual|candidate) who\\s+", RegexOption.IGNORE_CASE) to "I "
+            Regex("\\bI am a hardworking and self-motivated (?:individual|candidate) who\\s+", RegexOption.IGNORE_CASE) to "I ",
+            // Swahili repetitive filler tightenings
+            Regex("\\bTafadhali rejea somo tajwa la barua hapo juu\\.\\s*", RegexOption.IGNORE_CASE) to "Kwa kurejelea kichwa cha habari hapo juu, ",
+            Regex("\\bNinaandika barua hii (?:kwa ajili ya )?kuomba\\b", RegexOption.IGNORE_CASE) to "Ninaomba",
+            Regex("\\b(?:Pia|Zaidi ya hayo),? ningependa kukufahamisha kuwa\\s+", RegexOption.IGNORE_CASE) to "",
+            Regex("\\bEndapo utahitaji maelezo zaidi,? tafadhali usisite kuwasiliana nami\\.?", RegexOption.IGNORE_CASE) to "",
+            Regex("\\bAsante sana mapema kwa muda wako na kuzingatia maombi yangu\\.?", RegexOption.IGNORE_CASE) to "Asante kwa kuzingatia maombi yangu.",
+            Regex("\\bNimeambatanisha wasifu wangu \\(CV\\) na vivuli vya vyeti vyangu vya kitaaluma kwa ajili ya mapitio na uthibitisho wako\\.?", RegexOption.IGNORE_CASE) to "Nimeambatanisha CV na vivuli vya vyeti vyangu."
         )
 
         var improved = stripMarkdownAndHtml(body)
@@ -780,7 +787,7 @@ object LetterParser {
         }
 
         // Trim redundant/low-signal sentences from middle/later paragraphs until <= maxWords
-        val essentialHintRegex = Regex("\\b(degree|bachelor|master|diploma|certificate|university|college|skills?|years?|experience|worked)\\b", RegexOption.IGNORE_CASE)
+        val essentialHintRegex = Regex("\\b(degree|bachelor|master|diploma|certificate|university|college|skills?|years?|experience|worked|elimu|shahada|stashahada|astashahada|chuo|ujuzi|uzoefu|shule|darasa|form|kidato)\\b", RegexOption.IGNORE_CASE)
         var currentText = paragraphs.joinToString("\n\n")
         var guard = 0
         while (countWords(currentText) > maxWords && guard < 12) {

@@ -1459,7 +1459,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     it.copy(
                         editedApplicationText = condensed,
                         editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
-                        snackbarMessage = "Letter condensed concisely for 1 A4 page (Arial 14 pt)"
+                        snackbarMessage = "Letter condensed concisely for 1 A4 page (Arial 15 pt)"
                     )
                 }
                 saveCurrentEditsToDatabase()
@@ -1470,7 +1470,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     it.copy(
                         editedCoverText = condensed,
                         editableFields = LetterParser.extractEditableFields(condensed, pkg.regionalStandard, pkg.jobInfo),
-                        snackbarMessage = "Cover letter condensed concisely for 1 A4 page (Arial 14 pt)"
+                        snackbarMessage = "Cover letter condensed concisely for 1 A4 page (Arial 15 pt)"
                     )
                 }
                 saveCurrentEditsToDatabase()

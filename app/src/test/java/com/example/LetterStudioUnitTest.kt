@@ -241,19 +241,30 @@ class LetterStudioUnitTest {
     }
 
     @Test
-    fun `pdf exporter enforces A4 1_5cm side margins 1_8cm vertical margins and 14pt body typography`() {
+    fun `pdf exporter enforces A4 8mm side margins 15pt body 14pt meta 16pt name and 1_25 spacing`() {
         assertEquals(595, PdfLetterExporter.A4_WIDTH)
         assertEquals(842, PdfLetterExporter.A4_HEIGHT)
-        assertEquals(42.52f, PdfLetterExporter.MARGIN_LEFT_RIGHT_15_CM, 0.01f)
-        assertEquals(51.02f, PdfLetterExporter.MARGIN_TOP_BOTTOM_18_CM, 0.01f)
-        assertEquals(14f, PdfLetterExporter.BODY_FONT_SIZE_PT, 0.01f)
-        assertEquals(13f, PdfLetterExporter.META_FONT_SIZE_PT, 0.01f)
-        assertEquals(13f, PdfLetterExporter.SUBJECT_FONT_SIZE_PT, 0.01f)
+        assertEquals(22.68f, PdfLetterExporter.MARGIN_LEFT_RIGHT_8_MM, 0.02f)
+        assertEquals(15f, PdfLetterExporter.BODY_FONT_SIZE_PT, 0.01f)
+        assertEquals(14f, PdfLetterExporter.META_FONT_SIZE_PT, 0.01f)
+        assertEquals(14f, PdfLetterExporter.SUBJECT_FONT_SIZE_PT, 0.01f)
         assertEquals(16f, PdfLetterExporter.TOP_NAME_FONT_SIZE_PT, 0.01f)
-        assertEquals(1.2f, PdfLetterExporter.LINE_SPACING_MULT, 0.01f)
+        assertEquals(1.25f, PdfLetterExporter.LINE_SPACING_MULT, 0.01f)
 
-        val contentWidthRatio = (PdfLetterExporter.A4_WIDTH - PdfLetterExporter.MARGIN_LEFT_RIGHT_15_CM * 2f) / PdfLetterExporter.A4_WIDTH
-        assertTrue(contentWidthRatio >= 0.85f)
+        val contentWidthRatio = (PdfLetterExporter.A4_WIDTH - PdfLetterExporter.MARGIN_LEFT_RIGHT_8_MM * 2f) / PdfLetterExporter.A4_WIDTH
+        assertTrue(contentWidthRatio >= 0.92f)
+
+        // Balanced vertical spacing expands smoothly when spare vertical room exists
+        val expanded = PdfLetterExporter.balanceVerticalSpacing(200f)
+        assertEquals(PdfLetterExporter.MARGIN_LEFT_RIGHT_8_MM, expanded.marginH, 0.01f)
+        assertTrue(expanded.paragraphGap > PdfLetterExporter.BASE_PARAGRAPH_GAP_PT)
+        assertTrue(expanded.sectionGap > PdfLetterExporter.BASE_SECTION_GAP_PT)
+        assertTrue(expanded.marginTop > PdfLetterExporter.MARGIN_TOP_BOTTOM_PT)
+
+        // Tight fit keeps baseline spacing without shrinking font sizes
+        val unexpanded = PdfLetterExporter.balanceVerticalSpacing(10f)
+        assertEquals(PdfLetterExporter.BASE_PARAGRAPH_GAP_PT, unexpanded.paragraphGap, 0.01f)
+        assertEquals(PdfLetterExporter.BASE_SECTION_GAP_PT, unexpanded.sectionGap, 0.01f)
     }
 
     @Test

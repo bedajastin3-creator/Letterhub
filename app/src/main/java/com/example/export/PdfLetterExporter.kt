@@ -45,16 +45,19 @@ object PdfLetterExporter {
     const val A4_WIDTH = 595
     const val A4_HEIGHT = 842
 
-    // Exact point conversions (72 pt = 2.54 cm):
-    // 1.5 cm = 42.52 pt (~0.59 in) -> content width = 595 - 85.04 = 509.96 pt (~85.7% of A4 width)
-    // 1.8 cm = 51.02 pt
-    const val MARGIN_LEFT_RIGHT_15_CM = 42.52f
-    const val MARGIN_TOP_BOTTOM_18_CM = 51.02f
-    const val BODY_FONT_SIZE_PT = 14f
-    const val META_FONT_SIZE_PT = 13f
-    const val SUBJECT_FONT_SIZE_PT = 13f
+    // Exact point conversions (72 pt = 25.4 mm):
+    // 8 mm = 22.68 pt -> printable content width = 595 - 45.36 = 549.64 pt (~92.4% of A4 width)
+    const val MARGIN_LEFT_RIGHT_8_MM = 22.68f
+    const val MARGIN_TOP_BOTTOM_PT = 38f
+    const val BODY_FONT_SIZE_PT = 15f
+    const val META_FONT_SIZE_PT = 14f
+    const val SUBJECT_FONT_SIZE_PT = 14f
     const val TOP_NAME_FONT_SIZE_PT = 16f
-    const val LINE_SPACING_MULT = 1.2f
+    const val LINE_SPACING_MULT = 1.25f
+    const val BASE_PARAGRAPH_GAP_PT = 15f
+    const val BASE_SECTION_GAP_PT = 13f
+    const val MAX_PARAGRAPH_GAP_PT = 24f
+    const val MAX_SECTION_GAP_PT = 21f
 
     fun writePdfToUri(
         context: Context,
@@ -213,19 +216,142 @@ object PdfLetterExporter {
         return "${safeName}_$suffix.pdf"
     }
 
-    private data class PdfLayoutPlan(
+    internal data class PdfLayoutPlan(
         val marginH: Float,
         val marginTop: Float,
         val marginBottom: Float,
         val paragraphGap: Float,
-        val sectionGap: Float
+        val sectionGap: Float,
+        val signatureTopGap: Float = 16f
     )
 
     private val defaultPlans = listOf(
-        PdfLayoutPlan(MARGIN_LEFT_RIGHT_15_CM, MARGIN_TOP_BOTTOM_18_CM, MARGIN_TOP_BOTTOM_18_CM, 9f, 9f),
-        PdfLayoutPlan(MARGIN_LEFT_RIGHT_15_CM, MARGIN_TOP_BOTTOM_18_CM, MARGIN_TOP_BOTTOM_18_CM, 7f, 7f),
-        PdfLayoutPlan(MARGIN_LEFT_RIGHT_15_CM, 45f, 43f, 6f, 6f)
+        PdfLayoutPlan(MARGIN_LEFT_RIGHT_8_MM, MARGIN_TOP_BOTTOM_PT, 34f, BASE_PARAGRAPH_GAP_PT, BASE_SECTION_GAP_PT, 18f),
+        PdfLayoutPlan(MARGIN_LEFT_RIGHT_8_MM, 32f, 28f, 11f, 10f, 15f),
+        PdfLayoutPlan(MARGIN_LEFT_RIGHT_8_MM, 26f, 24f, 8f, 7f, 12f)
     )
+
+    private val autoCondenseWordBudgets = listOf(190, 175, 160, 145, 130, 115, 100)
+
+    /**
+     * Smoothly distributes spare vertical space across top/bottom margins and paragraph/section gaps
+     * so shorter letters occupy the A4 page naturally without looking cramped at the top.
+     */
+    internal fun balanceVerticalSpacing(spareHeight: Float): PdfLayoutPlan {
+        val base = defaultPlans.first()
+        if (spareHeight <= 24f) return base
+        val ratio = (spareHeight / 300f).coerceIn(0f, 1f)
+        return PdfLayoutPlan(
+            marginH = MARGIN_LEFT_RIGHT_8_MM,
+            marginTop = (base.marginTop + 18f * ratio).coerceAtMost(56f),
+            marginBottom = (base.marginBottom + 12f * ratio).coerceAtMost(46f),
+            paragraphGap = (base.paragraphGap + 9f * ratio).coerceAtMost(MAX_PARAGRAPH_GAP_PT),
+            sectionGap = (base.sectionGap + 8f * ratio).coerceAtMost(MAX_SECTION_GAP_PT),
+            signatureTopGap = (base.signatureTopGap + 10f * ratio).coerceAtMost(28f)
+        )
+    }
+
+    private fun resolveOnePageBodyAndPlan(
+        typeface: Typeface,
+        parsed: com.example.model.ParsedLetter,
+        rawLetterText: String,
+        baseCleanBody: String,
+        personalInfo: PersonalInfo,
+        professionalInfo: ProfessionalInfo,
+        standard: RegionalStandard,
+        layoutConfig: DocumentLayoutConfig,
+        jobInfo: JobInfo
+    ): Pair<String, PdfLayoutPlan> {
+        // 1. Try baseline spacious plan first and gently expand vertical spacing if extra room exists.
+        val baselinePlan = defaultPlans.first()
+        val baselineAvailable = A4_HEIGHT - baselinePlan.marginTop - baselinePlan.marginBottom
+        val baselineHeight = measureDocumentHeight(
+            typeface = typeface,
+            parsed = parsed,
+            rawLetterText = rawLetterText,
+            overrideBody = baseCleanBody,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo,
+            plan = baselinePlan
+        )
+        if (baselineHeight <= baselineAvailable) {
+            val spare = baselineAvailable - baselineHeight
+            val expanded = balanceVerticalSpacing(spare)
+            val expandedHeight = measureDocumentHeight(
+                typeface = typeface,
+                parsed = parsed,
+                rawLetterText = rawLetterText,
+                overrideBody = baseCleanBody,
+                personalInfo = personalInfo,
+                professionalInfo = professionalInfo,
+                standard = standard,
+                layoutConfig = layoutConfig,
+                jobInfo = jobInfo,
+                plan = expanded
+            )
+            val expandedAvailable = A4_HEIGHT - expanded.marginTop - expanded.marginBottom
+            return baseCleanBody to if (expandedHeight <= expandedAvailable) expanded else baselinePlan
+        }
+
+        // 2. Try slightly tighter vertical spacing (never shrinking fonts or changing 8 mm margins / 1.25 spacing).
+        defaultPlans.drop(1).forEach { plan ->
+            val h = measureDocumentHeight(
+                typeface = typeface,
+                parsed = parsed,
+                rawLetterText = rawLetterText,
+                overrideBody = baseCleanBody,
+                personalInfo = personalInfo,
+                professionalInfo = professionalInfo,
+                standard = standard,
+                layoutConfig = layoutConfig,
+                jobInfo = jobInfo,
+                plan = plan
+            )
+            if (h <= A4_HEIGHT - plan.marginTop - plan.marginBottom) {
+                return baseCleanBody to plan
+            }
+        }
+
+        // 3. Still taller than 1 A4 page -> shorten repetitive wording while keeping exact font sizes intact.
+        val tightPlan = defaultPlans.last()
+        val tightAvailable = A4_HEIGHT - tightPlan.marginTop - tightPlan.marginBottom
+        var bestBody = baseCleanBody
+        for (budget in autoCondenseWordBudgets) {
+            val condensed = LetterParser.condenseBodyForOnePage(baseCleanBody, maxWords = budget)
+            bestBody = condensed
+            val hTight = measureDocumentHeight(
+                typeface = typeface,
+                parsed = parsed,
+                rawLetterText = rawLetterText,
+                overrideBody = condensed,
+                personalInfo = personalInfo,
+                professionalInfo = professionalInfo,
+                standard = standard,
+                layoutConfig = layoutConfig,
+                jobInfo = jobInfo,
+                plan = tightPlan
+            )
+            if (hTight <= tightAvailable) {
+                val hBase = measureDocumentHeight(
+                    typeface = typeface,
+                    parsed = parsed,
+                    rawLetterText = rawLetterText,
+                    overrideBody = condensed,
+                    personalInfo = personalInfo,
+                    professionalInfo = professionalInfo,
+                    standard = standard,
+                    layoutConfig = layoutConfig,
+                    jobInfo = jobInfo,
+                    plan = baselinePlan
+                )
+                return condensed to if (hBase <= baselineAvailable) baselinePlan else tightPlan
+            }
+        }
+        return bestBody to tightPlan
+    }
 
     fun measurePageCount(
         context: Context,
@@ -238,20 +364,31 @@ object PdfLetterExporter {
     ): Int {
         val arimoTypeface = ResourcesCompat.getFont(context, R.font.arimo) ?: Typeface.SANS_SERIF
         val parsed = LetterParser.parse(letterText)
-        val fitsOnePage = defaultPlans.any { plan ->
-            measureDocumentHeight(
-                typeface = arimoTypeface,
-                parsed = parsed,
-                rawLetterText = letterText,
-                personalInfo = personalInfo,
-                professionalInfo = professionalInfo,
-                standard = standard,
-                layoutConfig = layoutConfig,
-                jobInfo = jobInfo,
-                plan = plan
-            ) <= (A4_HEIGHT - plan.marginTop - plan.marginBottom)
-        }
-        return if (fitsOnePage) 1 else 2
+        val rawBodyText = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else letterText)
+        val (resolvedBody, chosenPlan) = resolveOnePageBodyAndPlan(
+            typeface = arimoTypeface,
+            parsed = parsed,
+            rawLetterText = letterText,
+            baseCleanBody = rawBodyText,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo
+        )
+        val height = measureDocumentHeight(
+            typeface = arimoTypeface,
+            parsed = parsed,
+            rawLetterText = letterText,
+            overrideBody = resolvedBody,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo,
+            plan = chosenPlan
+        )
+        return if (height <= (A4_HEIGHT - chosenPlan.marginTop - chosenPlan.marginBottom)) 1 else 2
     }
 
     private fun normalizeParagraphs(cleanBody: String): List<String> {
@@ -269,6 +406,7 @@ object PdfLetterExporter {
         typeface: Typeface,
         parsed: com.example.model.ParsedLetter,
         rawLetterText: String,
+        overrideBody: String? = null,
         personalInfo: PersonalInfo,
         professionalInfo: ProfessionalInfo,
         standard: RegionalStandard,
@@ -284,7 +422,7 @@ object PdfLetterExporter {
             fallbackCompanyAddress = jobInfo.companyAddress
         )
         val rawSubject = LetterParser.stripMarkdownAndHtml(parsed.subject)
-        val rawBodyText = LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetterText)
+        val rawBodyText = overrideBody ?: LetterParser.stripMarkdownAndHtml(if (parsed.isParsed) parsed.body else rawLetterText)
         val rawClosing = LetterParser.stripMarkdownAndHtml(parsed.closing)
         val isSwahili = rawSubject.startsWith("YAH", ignoreCase = true) ||
             rawClosing.contains("Wako", ignoreCase = true) ||
@@ -403,20 +541,20 @@ object PdfLetterExporter {
         }
 
         if (cleanClosing.isNotBlank()) {
-            total += 2f + wrappedHeight(cleanClosing, bodyPaint, contentWidth, 4f)
+            total += 4f + wrappedHeight(cleanClosing, bodyPaint, contentWidth, 6f)
         }
 
         val hasUploadedSig = layoutConfig.signatureMode == SignatureMode.UPLOADED && personalInfo.signatureImagePath.isNotBlank()
         val sigBmp = if (hasUploadedSig) runCatching { BitmapFactory.decodeFile(personalInfo.signatureImagePath) }.getOrNull() else null
         total += when {
             sigBmp != null -> {
-                val maxH = 34f
+                val maxH = 38f
                 val ratio = sigBmp.width.toFloat() / sigBmp.height.coerceAtLeast(1)
-                val drawW = (maxH * ratio).coerceAtMost(120f)
-                (drawW / ratio) + 6f
+                val drawW = (maxH * ratio).coerceAtMost(130f)
+                (drawW / ratio) + 8f
             }
-            personalInfo.signatureText.isNotBlank() -> 28f
-            else -> 26f
+            personalInfo.signatureText.isNotBlank() -> plan.signatureTopGap + 14f
+            else -> plan.signatureTopGap + 12f
         }
 
         total += wrappedHeight(personalInfo.fullName, metaBoldPaint, contentWidth, 1.5f)
@@ -497,7 +635,23 @@ object PdfLetterExporter {
             body = cleanBody
         )
         val candidateAddressLines = LetterParser.formatCandidateAddressLines(personalInfo.address)
-        val bodyParagraphs = normalizeParagraphs(cleanBody)
+
+        // Exact A4 specifications:
+        // 8 mm left/right margins (22.68 pt, 549.64 pt content width = 92.4% of A4),
+        // 16 pt bold applicant name, 15 pt body/salutation/closing, 14 pt bold subject,
+        // 14 pt addresses/date/contact, 1.25 line spacing, balanced vertical spacing & 1-page fit.
+        val (resolvedBody, chosenPlan) = resolveOnePageBodyAndPlan(
+            typeface = arimoTypeface,
+            parsed = parsed,
+            rawLetterText = letterText,
+            baseCleanBody = cleanBody,
+            personalInfo = personalInfo,
+            professionalInfo = professionalInfo,
+            standard = standard,
+            layoutConfig = layoutConfig,
+            jobInfo = jobInfo
+        )
+        val bodyParagraphs = normalizeParagraphs(resolvedBody)
 
         val hasUploadedSig = layoutConfig.signatureMode == SignatureMode.UPLOADED && personalInfo.signatureImagePath.isNotBlank()
         val signatureBitmap = if (hasUploadedSig) {
@@ -505,23 +659,6 @@ object PdfLetterExporter {
         } else {
             null
         }
-
-        // Strict A4 Word specifications:
-        // 1.5 cm left/right margins (42.52 pt), 1.8 cm top/bottom margins (51.02 pt),
-        // 16 pt bold applicant name, 14 pt Arial body, 13 pt bold subject, 13 pt address/date/contact, 1.2 line spacing.
-        val chosenPlan = defaultPlans.firstOrNull { plan ->
-            measureDocumentHeight(
-                typeface = arimoTypeface,
-                parsed = parsed,
-                rawLetterText = letterText,
-                personalInfo = personalInfo,
-                professionalInfo = professionalInfo,
-                standard = standard,
-                layoutConfig = layoutConfig,
-                jobInfo = jobInfo,
-                plan = plan
-            ) <= (A4_HEIGHT - plan.marginTop - plan.marginBottom)
-        } ?: defaultPlans.first()
 
         val marginH = chosenPlan.marginH
         val contentWidth = (A4_WIDTH - marginH * 2).toInt()
@@ -619,12 +756,12 @@ object PdfLetterExporter {
             y += extraBottomSpace
         }
 
-        // 1. Applicant's name (16 pt bold) and return address (13 pt), right-aligned
+        // 1. Applicant's name (16 pt bold) and return address (14 pt), right-aligned
         drawWrapped(personalInfo.fullName, topNamePaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 2f)
         candidateAddressLines.forEach { addrLine ->
             drawWrapped(addrLine, metaPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = 1.5f)
         }
-        // 2. Date (13 pt), right-aligned
+        // 2. Date (14 pt), right-aligned
         if (cleanDate.isNotBlank()) {
             y += 5f
             drawWrapped(cleanDate, metaPaint, alignment = Layout.Alignment.ALIGN_OPPOSITE, extraBottomSpace = chosenPlan.sectionGap)
@@ -632,7 +769,7 @@ object PdfLetterExporter {
             y += 5f
         }
 
-        // 3. Recipient's organisation and address (13 pt, company bold), left-aligned across full width
+        // 3. Recipient's organisation and address (14 pt, company bold), left-aligned across full width
         if (employerLines.isNotEmpty()) {
             employerLines.forEachIndexed { index, empLine ->
                 val isLast = index == employerLines.lastIndex
@@ -645,12 +782,12 @@ object PdfLetterExporter {
             }
         }
 
-        // 4. Salutation (14 pt), left-aligned
+        // 4. Salutation (15 pt), left-aligned
         if (cleanSalutation.isNotBlank()) {
             drawWrapped(cleanSalutation, bodyPaint, extraBottomSpace = chosenPlan.sectionGap)
         }
 
-        // 5. Subject heading in 13 pt bold underlined, left-aligned
+        // 5. Subject heading in 14 pt bold underlined, left-aligned
         if (cleanSubject.isNotBlank()) {
             drawWrapped(
                 text = cleanSubject.uppercase(),
@@ -660,7 +797,7 @@ object PdfLetterExporter {
             )
         }
 
-        // 6. Main letter paragraphs (Arial 14 pt, 1.2 line spacing, no unnecessary indentation, left-aligned across full width)
+        // 6. Main letter paragraphs (Arial 15 pt, 1.25 line spacing, left-aligned across full 8 mm margin width)
         bodyParagraphs.forEach { trimmed ->
             val isRefHeading = LetterParser.isSubjectLine(trimmed) && !trimmed.contains('\n')
             drawWrapped(
@@ -671,32 +808,32 @@ object PdfLetterExporter {
             )
         }
 
-        // 7. Complimentary closing (14 pt), left-aligned
+        // 7. Complimentary closing (15 pt), left-aligned
         if (cleanClosing.isNotBlank()) {
-            y += 2f
-            drawWrapped(cleanClosing, bodyPaint, extraBottomSpace = 4f)
+            y += 4f
+            drawWrapped(cleanClosing, bodyPaint, extraBottomSpace = 6f)
         }
 
-        // 8. Signature space & 9. Applicant's full name and contact details (13 pt), visible & left-aligned
-        ensureSpace(74f)
+        // 8. Signature space & 9. Applicant's full name and contact details (14 pt), visible & left-aligned
+        ensureSpace(78f)
         if (signatureBitmap != null) {
-            val maxH = 34f
+            val maxH = 38f
             val ratio = signatureBitmap.width.toFloat() / signatureBitmap.height.coerceAtLeast(1)
-            val drawW = (maxH * ratio).coerceAtMost(120f)
+            val drawW = (maxH * ratio).coerceAtMost(130f)
             val drawH = drawW / ratio
             val destRect = Rect(marginH.toInt(), y.toInt(), (marginH + drawW).toInt(), (y + drawH).toInt())
             canvas.drawBitmap(signatureBitmap, null, destRect, null)
-            y += drawH + 6f
+            y += drawH + 8f
         } else if (personalInfo.signatureText.isNotBlank()) {
             canvas.save()
-            canvas.rotate(-2f, marginH, y + 18f)
-            canvas.drawText(personalInfo.signatureText, marginH, y + 20f, signatureScriptPaint)
+            canvas.rotate(-2f, marginH, y + chosenPlan.signatureTopGap + 2f)
+            canvas.drawText(personalInfo.signatureText, marginH, y + chosenPlan.signatureTopGap + 4f, signatureScriptPaint)
             canvas.restore()
-            y += 28f
+            y += chosenPlan.signatureTopGap + 14f
         } else {
-            y += 16f
-            canvas.drawLine(marginH, y, marginH + 130f, y, dividerPaint)
-            y += 10f
+            y += chosenPlan.signatureTopGap
+            canvas.drawLine(marginH, y, marginH + 140f, y, dividerPaint)
+            y += 12f
         }
 
         drawWrapped(personalInfo.fullName, metaBoldPaint, extraBottomSpace = 1.5f)

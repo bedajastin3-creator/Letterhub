@@ -81,6 +81,7 @@ import com.example.model.TopUpPlan
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
 import com.example.model.currentLocalDayKey
+import com.example.ui.components.NativeAdCard
 import com.example.ui.components.TopUpPaymentSheet
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGold
@@ -318,6 +319,12 @@ fun AccountDashboardScreen(
             SavedLettersShortcutCard(
                 savedLettersCount = savedLettersCount,
                 onClick = onOpenSavedLettersClick
+            )
+
+            NativeAdCard(
+                modifier = Modifier.padding(top = 4.dp),
+                compact = false,
+                testTag = "dashboard_native_ad"
             )
 
             Spacer(modifier = Modifier.height(24.dp))

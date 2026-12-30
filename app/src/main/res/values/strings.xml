@@ -54,4 +54,8 @@
     <string name="admin_panel_subtitle">Platform Admin Panel</string>
     <string name="admin_revenue_title">Admin Revenue</string>
     <string name="preview_swahili_disclaimer">System inaweza kufanya Makosa asa Barua za Kiswahili, edit kabla ya kupakua</string>
+    <string name="admob_app_id">ca-app-pub-8155064094205693~5896763154</string>
+    <string name="admob_native_ad_unit_id">ca-app-pub-8155064094205693/2615993695</string>
+    <string name="ad_badge_label">Ad</string>
+    <string name="ad_sponsored_label">Sponsored</string>
 </resources>

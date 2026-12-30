@@ -81,6 +81,8 @@ import com.example.ui.theme.LetterHubTheme
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.viewmodel.AdminTab
 import com.example.ui.viewmodel.LetterStudioViewModel
+import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.ads.MobileAds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +91,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch(Dispatchers.IO) {
+            MobileAds.initialize(this@MainActivity) {}
+        }
         setContent {
             LetterHubTheme {
                 LetterHubAppRoot()

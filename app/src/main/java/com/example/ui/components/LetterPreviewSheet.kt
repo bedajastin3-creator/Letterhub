@@ -51,15 +51,16 @@ fun LetterPreviewSheet(
 ) {
     val parsed = remember(letterText) { LetterParser.parse(letterText) }
 
-    // Proportional Word A4 layout matching PdfLetterExporter:
-    // Top applicant name = 16pt bold, body/salutation/closing = 14pt (1.2 line spacing),
-    // address/date/contact = 13pt, subject = 13pt bold underlined, wider ~1.5 cm margins.
+    // Proportional A4 layout matching PdfLetterExporter exactly:
+    // 8 mm left/right margins (~3.8% width), top applicant name = 16pt bold,
+    // body/salutation/closing = 15pt (1.25 line spacing), address/date/contact = 14pt,
+    // subject = 14pt bold underlined.
     val topNameSp = 17.5.sp
-    val topNameLineHeightSp = 21.sp
-    val bodySp = 15.5.sp
-    val bodyLineHeightSp = 18.6.sp
-    val metaSp = 14.5.sp
-    val metaLineHeightSp = 17.4.sp
+    val topNameLineHeightSp = 21.9.sp
+    val bodySp = 16.4.sp
+    val bodyLineHeightSp = 20.5.sp
+    val metaSp = 15.3.sp
+    val metaLineHeightSp = 19.1.sp
 
     val paperBlack = Color(0xFF000000)
     val signatureDivider = Color(0xFF94A3B8)
@@ -81,8 +82,8 @@ fun LetterPreviewSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(horizontal = 10.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val cleanDate = LetterParser.fallbackFormattedDate(parsed.date)
             val employerLines = remember(parsed.employer, jobInfo.companyName, jobInfo.companyAddress) {
