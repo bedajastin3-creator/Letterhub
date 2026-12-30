@@ -787,4 +787,117 @@ class LetterStudioUnitTest {
             rawBody = """{ "error": "You already have 5 pending payment requests. Please wait for admin review." }"""
         )
     }
+
+    @Test
+    fun `admin revenue filters compute Day Yesterday Week Month and Custom totals accurately`() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        fun utcMillis(year: Int, monthZeroBased: Int, day: Int, hour: Int = 12, minute: Int = 0): Long {
+            return java.util.Calendar.getInstance(tz).apply {
+                clear()
+                set(year, monthZeroBased, day, hour, minute, 0)
+            }.timeInMillis
+        }
+
+        val now = utcMillis(2026, java.util.Calendar.DECEMBER, 30, 14, 0)
+        val todayApproved1 = com.example.model.PaymentRequest(
+            id = "p_today_1", userMobile = "0711000001", userFullName = "Amina",
+            amountTsh = 5000L, payerName = "Amina", senderPhoneOrAgent = "0621000001",
+            status = com.example.model.PaymentRequestStatus.APPROVED,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 30, 9, 0),
+            reviewedAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 30, 10, 0)
+        )
+        val todayApproved2 = com.example.model.PaymentRequest(
+            id = "p_today_2", userMobile = "0711000002", userFullName = "Juma",
+            amountTsh = 15000L, payerName = "Juma", senderPhoneOrAgent = "0621000002",
+            status = com.example.model.PaymentRequestStatus.APPROVED,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 30, 13, 0)
+        )
+        val todayPending = com.example.model.PaymentRequest(
+            id = "p_today_p", userMobile = "0711000003", userFullName = "Musa",
+            amountTsh = 2000L, payerName = "Musa", senderPhoneOrAgent = "0621000003",
+            status = com.example.model.PaymentRequestStatus.PENDING,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 30, 11, 0)
+        )
+        val yesterdayApproved = com.example.model.PaymentRequest(
+            id = "p_yest", userMobile = "0711000004", userFullName = "Neema",
+            amountTsh = 8000L, payerName = "Neema", senderPhoneOrAgent = "0621000004",
+            status = com.example.model.PaymentRequestStatus.APPROVED,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 29, 15, 0)
+        )
+        val weekApproved = com.example.model.PaymentRequest(
+            id = "p_week", userMobile = "0711000005", userFullName = "Baraka",
+            amountTsh = 4000L, payerName = "Baraka", senderPhoneOrAgent = "0621000005",
+            status = com.example.model.PaymentRequestStatus.APPROVED,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 25, 11, 0)
+        )
+        val monthRejected = com.example.model.PaymentRequest(
+            id = "p_month_rej", userMobile = "0711000006", userFullName = "Salim",
+            amountTsh = 3000L, payerName = "Salim", senderPhoneOrAgent = "0621000006",
+            status = com.example.model.PaymentRequestStatus.REJECTED,
+            createdAtMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 5, 10, 0)
+        )
+        val all = listOf(todayApproved1, todayApproved2, todayPending, yesterdayApproved, weekApproved, monthRejected)
+
+        val dayRange = com.example.ui.screens.resolveRevenueDateRange(com.example.ui.screens.RevenuePeriod.DAY, now, timeZone = tz)
+        val daySummary = com.example.ui.screens.computeRevenueSummary(all, dayRange)
+        assertEquals(20_000L, daySummary.approvedRevenueTsh)
+        assertEquals(2, daySummary.approvedCount)
+        assertEquals(10_000L, daySummary.averageApprovedTsh)
+        assertEquals(2_000L, daySummary.pendingValueTsh)
+        assertEquals(1, daySummary.pendingCount)
+        assertEquals(0, daySummary.rejectedCount)
+
+        val dayBuckets = com.example.ui.screens.buildRevenueBuckets(daySummary.approvedPayments, dayRange, com.example.ui.screens.RevenuePeriod.DAY, tz)
+        assertEquals(4, dayBuckets.size)
+        assertEquals(5_000L, dayBuckets[1].amountTsh) // 06–11
+        assertEquals(15_000L, dayBuckets[2].amountTsh) // 12–17
+
+        val yestRange = com.example.ui.screens.resolveRevenueDateRange(com.example.ui.screens.RevenuePeriod.YESTERDAY, now, timeZone = tz)
+        val yestSummary = com.example.ui.screens.computeRevenueSummary(all, yestRange)
+        assertEquals(8_000L, yestSummary.approvedRevenueTsh)
+        assertEquals(1, yestSummary.approvedCount)
+
+        val weekRange = com.example.ui.screens.resolveRevenueDateRange(com.example.ui.screens.RevenuePeriod.WEEK, now, timeZone = tz)
+        val weekSummary = com.example.ui.screens.computeRevenueSummary(all, weekRange)
+        assertEquals(32_000L, weekSummary.approvedRevenueTsh)
+        assertEquals(4, weekSummary.approvedCount)
+
+        val monthRange = com.example.ui.screens.resolveRevenueDateRange(com.example.ui.screens.RevenuePeriod.MONTH, now, timeZone = tz)
+        val monthSummary = com.example.ui.screens.computeRevenueSummary(all, monthRange)
+        assertEquals(32_000L, monthSummary.approvedRevenueTsh)
+        assertEquals(1, monthSummary.rejectedCount)
+
+        val customRange = com.example.ui.screens.resolveRevenueDateRange(
+            period = com.example.ui.screens.RevenuePeriod.CUSTOM,
+            nowMillis = now,
+            customStartMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 29),
+            customEndMillis = utcMillis(2026, java.util.Calendar.DECEMBER, 30),
+            timeZone = tz
+        )
+        val customSummary = com.example.ui.screens.computeRevenueSummary(all, customRange)
+        assertEquals(28_000L, customSummary.approvedRevenueTsh)
+        assertEquals(3, customSummary.approvedCount)
+    }
+
+    @Test
+    fun `device free letter tracking persists across account switches and guards clock rollback`() {
+        val today = "2026-12-30"
+        val yesterday = "2026-12-29"
+        val tomorrow = "2026-12-31"
+
+        // Fresh account on a phone that already used today's free letter -> blocked
+        assertEquals(today, com.example.model.resolveEffectiveFreeLetterDate("", today))
+        assertFalse(com.example.model.hasFreeLetterAvailable("", today, today))
+
+        // Used on another phone today, fresh device -> still blocked
+        assertEquals(today, com.example.model.resolveEffectiveFreeLetterDate(today, ""))
+        assertFalse(com.example.model.hasFreeLetterAvailable(today, "", today))
+
+        // Next day -> resets cleanly
+        assertTrue(com.example.model.hasFreeLetterAvailable("", today, tomorrow))
+        assertTrue(com.example.model.hasFreeLetterAvailable(yesterday, yesterday, today))
+
+        // Clock rollback (device recorded later date than reported today) -> still blocked
+        assertFalse(com.example.model.hasFreeLetterAvailable("", today, yesterday))
+    }
 }

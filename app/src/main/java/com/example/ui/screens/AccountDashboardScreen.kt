@@ -320,12 +320,6 @@ fun AccountDashboardScreen(
                 onClick = onOpenSavedLettersClick
             )
 
-            RecentTransactionsCard(
-                transactions = transactions,
-                isWalletLoading = isWalletLoading,
-                onRefreshClick = onRefreshWallet
-            )
-
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
@@ -1363,7 +1357,7 @@ private fun SubmittedPaymentRequestsCard(
                 )
             }
 
-            requests.take(5).forEachIndexed { index, req ->
+            requests.take(2).forEachIndexed { index, req ->
                 if (index > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 }

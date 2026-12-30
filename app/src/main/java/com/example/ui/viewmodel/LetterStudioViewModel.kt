@@ -30,6 +30,7 @@ import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
 import com.example.model.currentLocalDayKey
+import com.example.model.resolveEffectiveFreeLetterDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,11 @@ enum class StudioTab {
     APPLICATION,
     COVER,
     ATS_INSIGHTS
+}
+
+enum class AdminTab {
+    APPROVALS,
+    REVENUE
 }
 
 data class LetterStudioUiState(
@@ -87,8 +93,10 @@ data class LetterStudioUiState(
     val userPaymentRequests: List<PaymentRequest> = emptyList(),
     val allPaymentRequests: List<PaymentRequest> = emptyList(),
     val isInAdminPanel: Boolean = false,
+    val activeAdminTab: AdminTab = AdminTab.APPROVALS,
     val isAdminActionBusy: Boolean = false,
-    val showLetterFeeDialog: Boolean = false
+    val showLetterFeeDialog: Boolean = false,
+    val rememberedMobile: String = ""
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -126,7 +134,19 @@ class LetterStudioViewModel @JvmOverloads constructor(
             initialValue = emptyList()
         )
 
+    private fun withDeviceFreeLetterDate(account: UserAccount): UserAccount =
+        account.copy(
+            lastFreeLetterDate = resolveEffectiveFreeLetterDate(
+                accountDate = account.lastFreeLetterDate,
+                deviceDate = authTokenStore.getDeviceFreeLetterDate()
+            )
+        )
+
     init {
+        val initialRememberedMobile = authTokenStore.getRememberedMobile()
+        if (initialRememberedMobile.isNotBlank()) {
+            _uiState.update { it.copy(rememberedMobile = initialRememberedMobile) }
+        }
         viewModelScope.launch {
             val savedProfile = repository.profileFlow.firstOrNull()
             if (savedProfile != null) {
@@ -178,6 +198,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                             it.copy(
                                 isAuthLoading = false,
                                 currentAccount = null,
+                                rememberedMobile = authTokenStore.getRememberedMobile(),
                                 isInLetterWorkspace = false,
                                 isInStudio = false,
                                 isInAdminPanel = false,
@@ -192,14 +213,17 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     if (account.authToken.isNotBlank() && authTokenStore.getToken().isBlank()) {
                         authTokenStore.saveToken(account.authToken)
                     }
+                    authTokenStore.saveRememberedMobile(account.mobileNumber)
+                    val effectiveAccount = withDeviceFreeLetterDate(account.copy(authToken = activeToken))
                     _uiState.update { state ->
                         val updatedPersonal = state.personalInfo.copy(
-                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
-                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber }
+                            fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
+                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber }
                         )
                         state.copy(
                             isAuthLoading = false,
-                            currentAccount = account.copy(authToken = activeToken),
+                            currentAccount = effectiveAccount,
+                            rememberedMobile = effectiveAccount.mobileNumber,
                             personalInfo = updatedPersonal
                         )
                     }
@@ -265,21 +289,24 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 role = profile.role.ifBlank { "user" },
                 isAdmin = profile.isAdmin
             )
+            authTokenStore.saveRememberedMobile(savedAccount.mobileNumber)
+            val effectiveAccount = withDeviceFreeLetterDate(savedAccount)
             isRestoringFromToken = false
             _uiState.update { state ->
                 state.copy(
                     isAuthLoading = false,
-                    currentAccount = savedAccount,
+                    currentAccount = effectiveAccount,
+                    rememberedMobile = effectiveAccount.mobileNumber,
                     personalInfo = state.personalInfo.copy(
-                        fullName = state.personalInfo.fullName.ifBlank { savedAccount.fullName },
-                        phone = state.personalInfo.phone.ifBlank { savedAccount.mobileNumber },
+                        fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
+                        phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
                         email = state.personalInfo.email.ifBlank { profile.email }
                     )
                 )
             }
             refreshWallet(silent = true)
             if (savedAccount.isAdmin) {
-                refreshAdminPayments(silent = true)
+                refreshAdminPayments(silent = true, refreshWalletAfter = false)
             }
         } catch (e: CancellationException) {
             isRestoringFromToken = false
@@ -304,7 +331,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     isAuthLoading = false,
-                    currentAccount = fallbackAccount ?: it.currentAccount
+                    currentAccount = fallbackAccount?.let(::withDeviceFreeLetterDate) ?: it.currentAccount
                 )
             }
         }
@@ -362,20 +389,23 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     role = remote.role,
                     isAdmin = remote.isAdmin
                 )
+                authTokenStore.saveRememberedMobile(account.mobileNumber)
+                val effectiveAccount = withDeviceFreeLetterDate(account)
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
                         isAuthLoading = false,
-                        currentAccount = account,
+                        currentAccount = effectiveAccount,
+                        rememberedMobile = effectiveAccount.mobileNumber,
                         isInLetterWorkspace = false,
                         isInStudio = false,
                         authError = null,
                         personalInfo = state.personalInfo.copy(
-                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
-                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber },
+                            fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
+                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
                             email = state.personalInfo.email.ifBlank { remote.email }
                         ),
-                        snackbarMessage = "Account created. Welcome, ${account.fullName}"
+                        snackbarMessage = "Account created. Welcome, ${effectiveAccount.fullName}"
                     )
                 }
                 refreshWallet(silent = true)
@@ -431,20 +461,23 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     role = remote.role,
                     isAdmin = remote.isAdmin
                 )
+                authTokenStore.saveRememberedMobile(account.mobileNumber)
+                val effectiveAccount = withDeviceFreeLetterDate(account)
                 _uiState.update { state ->
                     state.copy(
                         isAuthBusy = false,
                         isAuthLoading = false,
-                        currentAccount = account,
+                        currentAccount = effectiveAccount,
+                        rememberedMobile = effectiveAccount.mobileNumber,
                         isInLetterWorkspace = false,
                         isInStudio = false,
                         authError = null,
                         personalInfo = state.personalInfo.copy(
-                            fullName = state.personalInfo.fullName.ifBlank { account.fullName },
-                            phone = state.personalInfo.phone.ifBlank { account.mobileNumber },
+                            fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
+                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
                             email = state.personalInfo.email.ifBlank { remote.email }
                         ),
-                        snackbarMessage = "Welcome back, ${account.fullName}"
+                        snackbarMessage = "Welcome back, ${effectiveAccount.fullName}"
                     )
                 }
                 refreshWallet(silent = true)
@@ -471,6 +504,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     currentAccount = null,
+                    rememberedMobile = authTokenStore.getRememberedMobile(),
                     isInLetterWorkspace = false,
                     isInStudio = false,
                     isInAdminPanel = false,
@@ -518,7 +552,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 }
                 refreshUserPayments(silent = true)
                 if (account.isAdmin) {
-                    refreshAdminPayments(silent = true)
+                    refreshAdminPayments(silent = true, refreshWalletAfter = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -715,7 +749,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
     }
 
-    fun refreshAdminPayments(silent: Boolean = false) {
+    fun refreshAdminPayments(
+        silent: Boolean = false,
+        refreshWalletAfter: Boolean = true
+    ) {
         val admin = _uiState.value.currentAccount ?: return
         if (!admin.isAdmin) return
         val token = authTokenStore.getToken().ifBlank { admin.authToken }
@@ -725,8 +762,42 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 _uiState.update { it.copy(isAdminActionBusy = true) }
             }
             runCatching {
-                val remoteList = liveBackend.fetchAdminPaymentRequests(token = token, limit = 100)
+                // Step 1: GET /api/admin/payments?status=ALL&limit=100
+                val remoteList = liveBackend.fetchAdminPaymentRequests(
+                    token = token,
+                    status = "ALL",
+                    limit = 100
+                )
                 repository.syncAllPaymentRequestsFromServer(remoteList)
+
+                // Step 2: GET /api/user/wallet/me (chained right after admin payments)
+                if (refreshWalletAfter) {
+                    runCatching {
+                        val snapshot = liveBackend.fetchWalletMe(
+                            token = token,
+                            mobileNumber = admin.mobileNumber
+                        )
+                        repository.syncWalletSnapshot(
+                            mobileNumber = admin.mobileNumber,
+                            balanceTsh = snapshot.balanceTsh,
+                            transactions = snapshot.transactions,
+                            replaceTransactions = true
+                        )
+                        _uiState.update { state ->
+                            val updatedAccount = state.currentAccount?.let { cur ->
+                                if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                            }
+                            state.copy(
+                                currentAccount = updatedAccount,
+                                walletTransactions = snapshot.transactions
+                            )
+                        }
+                    }.onFailure { walletErr ->
+                        if (walletErr is CancellationException) throw walletErr
+                        Log.w(TAG, "Chained wallet refresh failed after admin payments", walletErr)
+                    }
+                }
+
                 if (!silent) {
                     _uiState.update { it.copy(isAdminActionBusy = false) }
                 }
@@ -797,7 +868,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
     }
 
-    fun openAdminPanel() {
+    fun openAdminPanel(initialTab: AdminTab = AdminTab.APPROVALS) {
         val account = _uiState.value.currentAccount ?: return
         if (!account.isAdmin) {
             _uiState.update { it.copy(snackbarMessage = "Admin access required.") }
@@ -806,16 +877,27 @@ class LetterStudioViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 isInAdminPanel = true,
+                activeAdminTab = initialTab,
                 isInLetterWorkspace = false,
                 isInStudio = false,
                 showArchiveSheet = false
             )
         }
-        refreshAdminPayments(silent = false)
+        refreshAdminPayments(silent = false, refreshWalletAfter = true)
+    }
+
+    fun selectAdminTab(tab: AdminTab) {
+        _uiState.update { it.copy(activeAdminTab = tab) }
+        refreshAdminPayments(silent = true, refreshWalletAfter = true)
     }
 
     fun closeAdminPanel() {
-        _uiState.update { it.copy(isInAdminPanel = false) }
+        _uiState.update {
+            it.copy(
+                isInAdminPanel = false,
+                activeAdminTab = AdminTab.APPROVALS
+            )
+        }
     }
 
     fun approvePaymentRequest(
@@ -860,8 +942,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         snackbarMessage = "Approved ${PasswordHasher.formatTsh(merged.amountTsh)} for ${merged.userFullName.ifBlank { merged.payerName }} (live DB)"
                     )
                 }
-                refreshAdminPayments(silent = true)
-                refreshWallet(silent = true)
+                refreshAdminPayments(silent = true, refreshWalletAfter = true)
                 onResult(Result.success(merged))
             } catch (e: CancellationException) {
                 throw e
@@ -939,8 +1020,9 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun openLetterWorkspace() {
         val account = _uiState.value.currentAccount ?: return
+        val effectiveAccount = withDeviceFreeLetterDate(account)
         val todayKey = currentLocalDayKey()
-        if (!account.canCreateLetterToday(todayKey)) {
+        if (!effectiveAccount.canCreateLetterToday(todayKey)) {
             _uiState.update {
                 it.copy(
                     isInLetterWorkspace = false,
@@ -1131,9 +1213,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
             _uiState.update { it.copy(snackbarMessage = "Please sign in first to create a letter.") }
             return
         }
+        val effectiveAccount = withDeviceFreeLetterDate(account)
         val todayKey = currentLocalDayKey()
-        val isFreeDailyLetter = account.hasFreeLetterAvailableToday(todayKey)
-        if (!isFreeDailyLetter && account.balanceTsh < LETTER_COST_TSH) {
+        val isFreeDailyLetter = effectiveAccount.hasFreeLetterAvailableToday(todayKey)
+        if (!isFreeDailyLetter && effectiveAccount.balanceTsh < LETTER_COST_TSH) {
             _uiState.update {
                 it.copy(
                     isInLetterWorkspace = false,
@@ -1170,6 +1253,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 var updatedAccount: UserAccount = account
                 val chargeMessage: String
                 if (isFreeDailyLetter) {
+                    authTokenStore.saveDeviceFreeLetterDate(todayKey)
                     repository.markFreeLetterUsedToday(account.mobileNumber, todayKey)
                     updatedAccount = account.copy(lastFreeLetterDate = todayKey)
                     chargeMessage = "Free daily letter prepared. Next letter today costs ${PasswordHasher.formatTsh(LETTER_COST_TSH)}."
@@ -1473,7 +1557,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun startNewDraftPreservingProfile() {
         val account = _uiState.value.currentAccount
-        if (account != null && !account.canCreateLetterToday(currentLocalDayKey())) {
+        if (account != null && !withDeviceFreeLetterDate(account).canCreateLetterToday(currentLocalDayKey())) {
             _uiState.update {
                 it.copy(
                     isInLetterWorkspace = false,

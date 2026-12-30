@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +45,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -70,11 +73,13 @@ import com.example.model.PaymentRequestStatus
 import com.example.ui.components.SavedLettersSheet
 import com.example.ui.screens.AccountDashboardScreen
 import com.example.ui.screens.AdminPaymentsScreen
+import com.example.ui.screens.AdminRevenueScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.StudioWorkspaceScreen
 import com.example.ui.screens.WizardScreen
 import com.example.ui.theme.LetterHubTheme
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.viewmodel.AdminTab
 import com.example.ui.viewmodel.LetterStudioViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -138,6 +143,7 @@ fun LetterHubAppRoot(
     ) {
         when {
             state.showArchiveSheet -> viewModel.setArchiveSheetVisible(false)
+            isShowingAdminPanel && state.activeAdminTab == AdminTab.REVENUE -> viewModel.selectAdminTab(AdminTab.APPROVALS)
             isShowingAdminPanel -> viewModel.closeAdminPanel()
             state.isInStudio -> viewModel.returnToWizardFromStudio()
             state.isInLetterWorkspace && state.activeStep > 0 -> viewModel.previousStep()
@@ -162,12 +168,22 @@ fun LetterHubAppRoot(
                             navigationIcon = {
                                 if (isShowingAdminPanel) {
                                     IconButton(
-                                        onClick = { viewModel.closeAdminPanel() },
+                                        onClick = {
+                                            if (state.activeAdminTab == AdminTab.REVENUE) {
+                                                viewModel.selectAdminTab(AdminTab.APPROVALS)
+                                            } else {
+                                                viewModel.closeAdminPanel()
+                                            }
+                                        },
                                         modifier = Modifier.testTag("nav_back_from_admin")
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Back to dashboard"
+                                            contentDescription = if (state.activeAdminTab == AdminTab.REVENUE) {
+                                                "Back to approvals"
+                                            } else {
+                                                "Back to dashboard"
+                                            }
                                         )
                                     }
                                 } else if (state.isInLetterWorkspace) {
@@ -211,10 +227,11 @@ fun LetterHubAppRoot(
                             title = {
                                 Column {
                                     Text(
-                                        text = if (isShowingAdminPanel) {
-                                            stringResource(R.string.admin_panel_title)
-                                        } else {
-                                            stringResource(R.string.app_name)
+                                        text = when {
+                                            isShowingAdminPanel && state.activeAdminTab == AdminTab.REVENUE ->
+                                                stringResource(R.string.admin_revenue_title)
+                                            isShowingAdminPanel -> stringResource(R.string.admin_panel_title)
+                                            else -> stringResource(R.string.app_name)
                                         },
                                         style = MaterialTheme.typography.titleMedium
                                     )
@@ -319,6 +336,54 @@ fun LetterHubAppRoot(
                                 }
                             }
                         )
+                        if (isShowingAdminPanel) {
+                            TabRow(
+                                selectedTabIndex = if (state.activeAdminTab == AdminTab.APPROVALS) 0 else 1,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = RoyalBlue
+                            ) {
+                                Tab(
+                                    selected = state.activeAdminTab == AdminTab.APPROVALS,
+                                    onClick = { viewModel.selectAdminTab(AdminTab.APPROVALS) },
+                                    text = {
+                                        Text(
+                                            text = if (pendingAdminPaymentsCount > 0) {
+                                                "Approvals ($pendingAdminPaymentsCount)"
+                                            } else {
+                                                "Approvals"
+                                            },
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AdminPanelSettings,
+                                            contentDescription = "Payment approvals",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_admin_approvals")
+                                )
+                                Tab(
+                                    selected = state.activeAdminTab == AdminTab.REVENUE,
+                                    onClick = { viewModel.selectAdminTab(AdminTab.REVENUE) },
+                                    text = {
+                                        Text(
+                                            text = "Revenue",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.TrendingUp,
+                                            contentDescription = "Admin revenue",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("tab_admin_revenue")
+                                )
+                            }
+                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     }
                 }
@@ -348,6 +413,7 @@ fun LetterHubAppRoot(
                         onRegister = { fullName, mobile, password, confirmPassword ->
                             viewModel.registerAccount(fullName, mobile, password, confirmPassword)
                         },
+                        initialMobile = state.rememberedMobile,
                         modifier = Modifier
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
@@ -355,23 +421,40 @@ fun LetterHubAppRoot(
                 }
 
                 state.isInAdminPanel && signedInAccount.isAdmin -> {
-                    AdminPaymentsScreen(
-                        adminAccount = signedInAccount,
-                        paymentRequests = state.allPaymentRequests,
-                        isActionBusy = state.isAdminActionBusy,
-                        onApproveRequest = { id, note, onResult ->
-                            viewModel.approvePaymentRequest(id, note, onResult)
-                        },
-                        onRejectRequest = { id, note, onResult ->
-                            viewModel.rejectPaymentRequest(id, note, onResult)
-                        },
-                        onRefresh = {
-                            viewModel.refreshAdminPayments(silent = false)
-                        },
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .consumeWindowInsets(innerPadding)
-                    )
+                    if (state.activeAdminTab == AdminTab.REVENUE) {
+                        AdminRevenueScreen(
+                            adminAccount = signedInAccount,
+                            paymentRequests = state.allPaymentRequests,
+                            isActionBusy = state.isAdminActionBusy,
+                            onRefresh = {
+                                viewModel.refreshAdminPayments(silent = false, refreshWalletAfter = true)
+                            },
+                            onBackToApprovals = {
+                                viewModel.selectAdminTab(AdminTab.APPROVALS)
+                            },
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        )
+                    } else {
+                        AdminPaymentsScreen(
+                            adminAccount = signedInAccount,
+                            paymentRequests = state.allPaymentRequests,
+                            isActionBusy = state.isAdminActionBusy,
+                            onApproveRequest = { id, note, onResult ->
+                                viewModel.approvePaymentRequest(id, note, onResult)
+                            },
+                            onRejectRequest = { id, note, onResult ->
+                                viewModel.rejectPaymentRequest(id, note, onResult)
+                            },
+                            onRefresh = {
+                                viewModel.refreshAdminPayments(silent = false, refreshWalletAfter = true)
+                            },
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        )
+                    }
                 }
 
                 !state.isInLetterWorkspace -> {

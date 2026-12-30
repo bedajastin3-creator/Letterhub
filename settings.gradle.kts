@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LetterHub"
+rootProject.name = "LetterCVMaker"
 
 include(":app")

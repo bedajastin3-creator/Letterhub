@@ -449,6 +449,26 @@ data class UserAccount(
         hasFreeLetterAvailableToday(todayKey) || balanceTsh >= LETTER_COST_TSH
 }
 
+fun resolveEffectiveFreeLetterDate(accountDate: String, deviceDate: String): String {
+    val a = accountDate.trim()
+    val d = deviceDate.trim()
+    return when {
+        a.isBlank() -> d
+        d.isBlank() -> a
+        d > a -> d
+        else -> a
+    }
+}
+
+fun hasFreeLetterAvailable(
+    accountDate: String,
+    deviceDate: String,
+    todayKey: String = currentLocalDayKey()
+): Boolean {
+    val effective = resolveEffectiveFreeLetterDate(accountDate, deviceDate)
+    return effective < todayKey
+}
+
 data class WalletTransaction(
     val id: String,
     val mobileNumber: String,

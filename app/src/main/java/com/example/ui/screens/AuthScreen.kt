@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,15 +88,22 @@ fun AuthScreen(
     onClearError: () -> Unit,
     onLogin: (mobileNumber: String, password: String) -> Unit,
     onRegister: (fullName: String, mobileNumber: String, password: String, confirmPassword: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialMobile: String = ""
 ) {
     var mode by rememberSaveable { mutableStateOf(AuthMode.LOGIN) }
     var fullName by rememberSaveable { mutableStateOf("") }
-    var mobileNumber by rememberSaveable { mutableStateOf("") }
+    var mobileNumber by rememberSaveable { mutableStateOf(initialMobile) }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var confirmPasswordVisible by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(initialMobile) {
+        if (mobileNumber.isBlank() && initialMobile.isNotBlank()) {
+            mobileNumber = initialMobile
+        }
+    }
 
     val scrollState = rememberScrollState()
     val focusManager = LocalFocusManager.current

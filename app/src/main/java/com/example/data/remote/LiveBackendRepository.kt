@@ -181,7 +181,7 @@ class LiveBackendRepository(
             throw UnauthorizedAuthException("Missing session token.")
         }
         val response = api.getCurrentUser(authorization = "Bearer $cleanToken")
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -221,7 +221,7 @@ class LiveBackendRepository(
             throw UnauthorizedAuthException("Please sign in to view your wallet.")
         }
         val response = api.getWalletMe(authorization = "Bearer $cleanToken")
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -255,7 +255,7 @@ class LiveBackendRepository(
             authorization = "Bearer $cleanToken",
             request = WalletAmountRequest(amount = amountTsh, description = description?.trim()?.ifBlank { null })
         )
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -289,7 +289,7 @@ class LiveBackendRepository(
             authorization = "Bearer $cleanToken",
             request = WalletAmountRequest(amount = amountTsh, description = description?.trim()?.ifBlank { null })
         )
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -341,7 +341,7 @@ class LiveBackendRepository(
             // Fallback to the companion route if /api/payments/submit is not deployed yet
             response = api.submitPaymentRequest(authorization = bearer, request = dto)
         }
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -366,7 +366,7 @@ class LiveBackendRepository(
             throw UnauthorizedAuthException("Please sign in to view your payment requests.")
         }
         val response = api.getMyPayments(authorization = "Bearer $cleanToken")
-        if (response.code() == 401 || response.code() == 403) {
+        if (response.code() == 401) {
             val err = parseErrorBody(response.errorBody()?.string())
                 ?: "Your session has expired. Please log in again."
             throw UnauthorizedAuthException(err)
@@ -381,8 +381,8 @@ class LiveBackendRepository(
 
     suspend fun fetchAdminPaymentRequests(
         token: String,
-        status: String = "",
-        search: String = "",
+        status: String = "ALL",
+        search: String? = null,
         limit: Int = 100
     ): List<PaymentRequest> {
         val cleanToken = normalizeBearerToken(token)
@@ -391,9 +391,9 @@ class LiveBackendRepository(
         }
         val response = api.getAdminPayments(
             authorization = "Bearer $cleanToken",
-            status = status.trim(),
-            search = search.trim(),
-            limit = limit.coerceIn(1, 500)
+            status = status.trim().ifBlank { "ALL" },
+            limit = limit.coerceIn(1, 500),
+            search = search?.trim()?.ifBlank { null }
         )
         if (response.code() == 401 || response.code() == 403) {
             val err = parseErrorBody(response.errorBody()?.string())

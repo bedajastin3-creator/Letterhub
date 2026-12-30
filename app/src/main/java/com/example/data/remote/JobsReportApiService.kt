@@ -56,9 +56,9 @@ interface JobsReportApiService {
     @GET("api/admin/payments")
     suspend fun getAdminPayments(
         @Header("Authorization") authorization: String,
-        @Query("status") status: String = "",
-        @Query("search") search: String = "",
-        @Query("limit") limit: Int = 100
+        @Query("status") status: String = "ALL",
+        @Query("limit") limit: Int = 100,
+        @Query("search") search: String? = null
     ): Response<ResponseBody>
 
     @POST("api/admin/payments/{id}/approve")
