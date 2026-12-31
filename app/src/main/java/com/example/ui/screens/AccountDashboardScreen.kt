@@ -81,6 +81,7 @@ import com.example.model.TopUpPlan
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
 import com.example.model.currentLocalDayKey
+import com.example.model.hasFreeLetterAvailable
 import com.example.ui.components.NativeAdCard
 import com.example.ui.components.TopUpPaymentSheet
 import com.example.ui.theme.AmberContainer
@@ -117,6 +118,7 @@ fun AccountDashboardScreen(
     onOpenSavedLettersClick: () -> Unit,
     showLetterFeeDialog: Boolean = false,
     onDismissLetterFeeDialog: () -> Unit = {},
+    deviceFreeLetterDate: String = "",
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -124,8 +126,12 @@ fun AccountDashboardScreen(
     var selectedTopUpAmountTsh by rememberSaveable { mutableLongStateOf(MIN_TOPUP_AMOUNT_TSH) }
     var showCvComingSoonDialog by rememberSaveable { mutableStateOf(false) }
     val todayKey = currentLocalDayKey()
-    val hasFreeLetterToday = remember(account.lastFreeLetterDate, todayKey) {
-        account.hasFreeLetterAvailableToday(todayKey)
+    val hasFreeLetterToday = remember(account.lastFreeLetterDate, deviceFreeLetterDate, todayKey) {
+        hasFreeLetterAvailable(
+            accountDate = account.lastFreeLetterDate,
+            deviceDate = deviceFreeLetterDate,
+            todayKey = todayKey
+        )
     }
     val hasBalanceForLetter = account.balanceTsh >= LETTER_COST_TSH
     val createLetterBadgeText = when {
@@ -134,19 +140,37 @@ fun AccountDashboardScreen(
         else -> "TSh 500 required"
     }
     val createLetterBadgeContainer = when {
-        hasFreeLetterToday -> EmeraldContainer
-        hasBalanceForLetter -> RoyalBlueContainer
-        else -> AmberContainer
+        hasFreeLetterToday -> Color(0xFF0E9F6E)
+        hasBalanceForLetter -> Color.White.copy(alpha = 0.22f)
+        else -> Color(0xFFFDE68A)
     }
     val createLetterBadgeContent = when {
-        hasFreeLetterToday -> OnEmeraldContainer
-        hasBalanceForLetter -> RoyalBlue
-        else -> OnAmberContainer
+        hasFreeLetterToday -> Color.White
+        hasBalanceForLetter -> Color.White
+        else -> Color(0xFF5C3400)
     }
     val createLetterActionLabel = when {
         hasFreeLetterToday -> "Start Free Letter"
         hasBalanceForLetter -> "Open Letter Studio"
         else -> "Top Up to Create"
+    }
+    val createLetterGradient = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF0A3278),
+                Color(0xFF1456C4),
+                Color(0xFF2278F6)
+            )
+        )
+    }
+    val createCvGradient = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF0A4352),
+                Color(0xFF0F6466),
+                Color(0xFF168378)
+            )
+        )
     }
 
     Column(
@@ -257,8 +281,8 @@ fun AccountDashboardScreen(
                             badgeContainer = createLetterBadgeContainer,
                             badgeContent = createLetterBadgeContent,
                             icon = Icons.Filled.Description,
-                            iconContainer = RoyalBlueContainer,
-                            iconTint = RoyalBlue,
+                            backgroundBrush = createLetterGradient,
+                            actionPillContentColor = Color(0xFF0A3278),
                             actionLabel = createLetterActionLabel,
                             onClick = onCreateLetterClick,
                             testTag = "card_create_letter",
@@ -268,11 +292,11 @@ fun AccountDashboardScreen(
                             title = stringResource(R.string.dashboard_create_cv_title),
                             description = stringResource(R.string.dashboard_create_cv_desc),
                             badgeText = stringResource(R.string.dashboard_coming_soon_badge),
-                            badgeContainer = AmberContainer,
-                            badgeContent = OnAmberContainer,
+                            badgeContainer = Color(0xFFFDE68A),
+                            badgeContent = Color(0xFF5C3400),
                             icon = Icons.Filled.AssignmentInd,
-                            iconContainer = AmberContainer,
-                            iconTint = AmberGold,
+                            backgroundBrush = createCvGradient,
+                            actionPillContentColor = Color(0xFF0A4352),
                             actionLabel = "Preview Status",
                             onClick = { showCvComingSoonDialog = true },
                             testTag = "card_create_cv",
@@ -291,8 +315,8 @@ fun AccountDashboardScreen(
                             badgeContainer = createLetterBadgeContainer,
                             badgeContent = createLetterBadgeContent,
                             icon = Icons.Filled.Description,
-                            iconContainer = RoyalBlueContainer,
-                            iconTint = RoyalBlue,
+                            backgroundBrush = createLetterGradient,
+                            actionPillContentColor = Color(0xFF0A3278),
                             actionLabel = createLetterActionLabel,
                             onClick = onCreateLetterClick,
                             testTag = "card_create_letter",
@@ -302,11 +326,11 @@ fun AccountDashboardScreen(
                             title = stringResource(R.string.dashboard_create_cv_title),
                             description = stringResource(R.string.dashboard_create_cv_desc),
                             badgeText = stringResource(R.string.dashboard_coming_soon_badge),
-                            badgeContainer = AmberContainer,
-                            badgeContent = OnAmberContainer,
+                            badgeContainer = Color(0xFFFDE68A),
+                            badgeContent = Color(0xFF5C3400),
                             icon = Icons.Filled.AssignmentInd,
-                            iconContainer = AmberContainer,
-                            iconTint = AmberGold,
+                            backgroundBrush = createCvGradient,
+                            actionPillContentColor = Color(0xFF0A4352),
                             actionLabel = "Preview Status",
                             onClick = { showCvComingSoonDialog = true },
                             testTag = "card_create_cv",
@@ -666,37 +690,43 @@ private fun ServiceActionCard(
     badgeContainer: Color,
     badgeContent: Color,
     icon: ImageVector,
-    iconContainer: Color,
-    iconTint: Color,
+    backgroundBrush: Brush,
+    actionPillContentColor: Color,
     actionLabel: String,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, iconTint.copy(alpha = 0.35f)),
-        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+        shadowElevation = 6.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Bold accent bar across the top for instant visual separation
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(backgroundBrush)
+        ) {
+            // Subtle decorative highlight circle for depth
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
+                    .size(140.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 0.dp)
                     .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(iconTint, iconTint.copy(alpha = 0.65f))
-                        )
+                        Color.White.copy(alpha = 0.07f),
+                        CircleShape
                     )
             )
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -706,33 +736,32 @@ private fun ServiceActionCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(52.dp)
                             .background(
-                                Brush.linearGradient(
-                                    colors = listOf(iconTint, iconTint.copy(alpha = 0.82f))
-                                ),
-                                RoundedCornerShape(14.dp)
-                            ),
+                                Color.White.copy(alpha = 0.20f),
+                                RoundedCornerShape(15.dp)
+                            )
+                            .clip(RoundedCornerShape(15.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = title,
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = badgeContainer,
-                        border = BorderStroke(1.dp, badgeContent.copy(alpha = 0.18f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
                     ) {
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 11.sp,
-                                letterSpacing = 0.3.sp
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.25.sp
                             ),
                             color = badgeContent,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -744,51 +773,52 @@ private fun ServiceActionCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Black,
                             fontSize = 21.sp,
                             lineHeight = 26.sp,
                             letterSpacing = (-0.3).sp
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = Color.White
                     )
                     Text(
                         text = description,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.5.sp,
                             lineHeight = 19.sp
                         ),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.90f),
                         minLines = 2
                     )
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = iconContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, iconTint.copy(alpha = 0.22f)),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = actionLabel,
                             style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.5.sp
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp
                             ),
-                            color = iconTint
+                            color = actionPillContentColor
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(18.dp)
+                            tint = actionPillContentColor,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }

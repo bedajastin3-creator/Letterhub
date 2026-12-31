@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.LetterParser
 import com.example.data.local.AuthTokenStore
+import com.example.data.local.JobDraftStore
 import com.example.data.local.LetterHubDatabase
 import com.example.data.local.LocalLetterRepository
 import com.example.data.ocr.JobImageTextExtractor
@@ -70,8 +71,6 @@ data class LetterStudioUiState(
     val targetCountry: TargetCountry = TargetCountry.TANZANIA,
     val targetLanguage: TargetLanguage = TargetLanguage.ENGLISH,
     val formErrors: Map<String, String> = emptyMap(),
-    val isImportingUrl: Boolean = false,
-    val urlImportError: String? = null,
     val isImportingImage: Boolean = false,
     val imageImportError: String? = null,
     val importedImagePreview: Bitmap? = null,
@@ -105,7 +104,8 @@ data class LetterStudioUiState(
     val activeAdminTab: AdminTab = AdminTab.APPROVALS,
     val isAdminActionBusy: Boolean = false,
     val showLetterFeeDialog: Boolean = false,
-    val rememberedMobile: String = ""
+    val rememberedMobile: String = "",
+    val deviceFreeLetterDate: String = ""
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -119,6 +119,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     private val authTokenStore: AuthTokenStore by lazy {
         AuthTokenStore(application)
+    }
+
+    private val jobDraftStore: JobDraftStore by lazy {
+        JobDraftStore(application)
     }
 
     private val liveBackend: LiveBackendRepository by lazy {
@@ -143,18 +147,59 @@ class LetterStudioViewModel @JvmOverloads constructor(
             initialValue = emptyList()
         )
 
-    private fun withDeviceFreeLetterDate(account: UserAccount): UserAccount =
-        account.copy(
+    private fun withDeviceFreeLetterDate(account: UserAccount): UserAccount {
+        val mergedDeviceDate = resolveEffectiveFreeLetterDate(
+            accountDate = authTokenStore.getDeviceFreeLetterDate(),
+            deviceDate = _uiState.value.deviceFreeLetterDate
+        )
+        return account.copy(
             lastFreeLetterDate = resolveEffectiveFreeLetterDate(
                 accountDate = account.lastFreeLetterDate,
-                deviceDate = authTokenStore.getDeviceFreeLetterDate()
+                deviceDate = mergedDeviceDate
             )
         )
+    }
 
     init {
         val initialRememberedMobile = authTokenStore.getRememberedMobile()
-        if (initialRememberedMobile.isNotBlank()) {
-            _uiState.update { it.copy(rememberedMobile = initialRememberedMobile) }
+        val initialDeviceFreeDate = authTokenStore.getDeviceFreeLetterDate()
+        val savedJobDraft = jobDraftStore.loadDraft()
+        if (initialRememberedMobile.isNotBlank() || initialDeviceFreeDate.isNotBlank() || savedJobDraft != null) {
+            _uiState.update {
+                it.copy(
+                    rememberedMobile = initialRememberedMobile,
+                    deviceFreeLetterDate = initialDeviceFreeDate,
+                    jobInfo = savedJobDraft?.jobInfo ?: it.jobInfo,
+                    targetLanguage = savedJobDraft?.targetLanguage ?: it.targetLanguage
+                )
+            }
+        }
+        viewModelScope.launch {
+            val dbLatestDate = repository.getDeviceWideLatestFreeLetterDate()
+            val mergedDeviceDate = resolveEffectiveFreeLetterDate(
+                accountDate = authTokenStore.getDeviceFreeLetterDate(),
+                deviceDate = dbLatestDate
+            )
+            if (mergedDeviceDate.isNotBlank()) {
+                authTokenStore.saveDeviceFreeLetterDate(mergedDeviceDate)
+                _uiState.update { state ->
+                    val effectiveDeviceDate = resolveEffectiveFreeLetterDate(
+                        accountDate = state.deviceFreeLetterDate,
+                        deviceDate = mergedDeviceDate
+                    )
+                    state.copy(
+                        deviceFreeLetterDate = effectiveDeviceDate,
+                        currentAccount = state.currentAccount?.let { cur ->
+                            cur.copy(
+                                lastFreeLetterDate = resolveEffectiveFreeLetterDate(
+                                    accountDate = cur.lastFreeLetterDate,
+                                    deviceDate = effectiveDeviceDate
+                                )
+                            )
+                        }
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             val savedProfile = repository.profileFlow.firstOrNull()
@@ -232,6 +277,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         state.copy(
                             isAuthLoading = false,
                             currentAccount = effectiveAccount,
+                            deviceFreeLetterDate = resolveEffectiveFreeLetterDate(
+                                accountDate = state.deviceFreeLetterDate,
+                                deviceDate = authTokenStore.getDeviceFreeLetterDate()
+                            ),
                             rememberedMobile = effectiveAccount.mobileNumber,
                             personalInfo = updatedPersonal
                         )
@@ -308,8 +357,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     rememberedMobile = effectiveAccount.mobileNumber,
                     personalInfo = state.personalInfo.copy(
                         fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
-                        phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
-                        email = state.personalInfo.email.ifBlank { profile.email }
+                        phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber }
                     )
                 )
             }
@@ -411,8 +459,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         authError = null,
                         personalInfo = state.personalInfo.copy(
                             fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
-                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
-                            email = state.personalInfo.email.ifBlank { remote.email }
+                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber }
                         ),
                         snackbarMessage = "Account created. Welcome, ${effectiveAccount.fullName}"
                     )
@@ -483,8 +530,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         authError = null,
                         personalInfo = state.personalInfo.copy(
                             fullName = state.personalInfo.fullName.ifBlank { effectiveAccount.fullName },
-                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber },
-                            email = state.personalInfo.email.ifBlank { remote.email }
+                            phone = state.personalInfo.phone.ifBlank { effectiveAccount.mobileNumber }
                         ),
                         snackbarMessage = "Welcome back, ${effectiveAccount.fullName}"
                     )
@@ -550,7 +596,8 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 )
                 _uiState.update { state ->
                     val updatedAccount = state.currentAccount?.let { cur ->
-                        if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                        val withBalance = if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                        withDeviceFreeLetterDate(withBalance)
                     }
                     state.copy(
                         isWalletLoading = false,
@@ -630,7 +677,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     state.copy(
                         isWalletLoading = false,
                         walletError = null,
-                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance),
+                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance)?.let(::withDeviceFreeLetterDate),
                         walletTransactions = if (snapshot.transactions.isNotEmpty()) snapshot.transactions else state.walletTransactions,
                         snackbarMessage = snapshot.message.ifBlank {
                             "Balance topped up by ${PasswordHasher.formatTsh(amountTsh)}"
@@ -704,7 +751,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     state.copy(
                         isWalletLoading = false,
                         walletError = null,
-                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance),
+                        currentAccount = state.currentAccount?.copy(balanceTsh = newBalance)?.let(::withDeviceFreeLetterDate),
                         walletTransactions = if (snapshot.transactions.isNotEmpty()) snapshot.transactions else state.walletTransactions,
                         snackbarMessage = snapshot.message.ifBlank {
                             "Deducted ${PasswordHasher.formatTsh(amountTsh)} from balance"
@@ -794,7 +841,8 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         )
                         _uiState.update { state ->
                             val updatedAccount = state.currentAccount?.let { cur ->
-                                if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                                val withBalance = if (snapshot.balanceTsh != null) cur.copy(balanceTsh = snapshot.balanceTsh) else cur
+                                withDeviceFreeLetterDate(withBalance)
                             }
                             state.copy(
                                 currentAccount = updatedAccount,
@@ -1121,6 +1169,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun updateJobInfo(transform: (JobInfo) -> JobInfo) {
         val updated = transform(_uiState.value.jobInfo)
+        val currentLanguage = _uiState.value.targetLanguage
         _uiState.update { state ->
             state.copy(
                 jobInfo = updated,
@@ -1129,10 +1178,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
                     "companyName" -
                     "jobDescription" -
                     "previousCompany" -
-                    "relatedPosition",
-                urlImportError = null
+                    "relatedPosition"
             )
         }
+        jobDraftStore.saveDraft(updated, currentLanguage)
     }
 
     fun selectTargetCountry(country: TargetCountry) {
@@ -1140,45 +1189,9 @@ class LetterStudioViewModel @JvmOverloads constructor(
     }
 
     fun selectTargetLanguage(language: TargetLanguage) {
+        val currentJobInfo = _uiState.value.jobInfo
         _uiState.update { it.copy(targetLanguage = language) }
-    }
-
-    fun importJobFromUrl() {
-        val url = _uiState.value.jobInfo.jobUrl.trim()
-        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-            _uiState.update { it.copy(urlImportError = "Enter a valid listing URL starting with http:// or https://") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isImportingUrl = true, urlImportError = null) }
-            try {
-                val imported = liveBackend.extractJobFromUrl(url)
-                _uiState.update { state ->
-                    state.copy(
-                        isImportingUrl = false,
-                        jobInfo = state.jobInfo.copy(
-                            jobTitle = imported.jobTitle.ifBlank { state.jobInfo.jobTitle },
-                            companyName = imported.companyName.ifBlank { state.jobInfo.companyName },
-                            companyAddress = imported.companyAddress.ifBlank { state.jobInfo.companyAddress },
-                            jobDescription = imported.jobDescription.ifBlank { state.jobInfo.jobDescription },
-                            jobUrl = url
-                        ),
-                        formErrors = state.formErrors - "jobTitle" - "companyName" - "jobDescription",
-                        snackbarMessage = "Job details imported from URL"
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "URL import failed", e)
-                _uiState.update {
-                    it.copy(
-                        isImportingUrl = false,
-                        urlImportError = e.localizedMessage ?: "Failed to analyze URL. Please paste details manually."
-                    )
-                }
-            }
-        }
+        jobDraftStore.saveDraft(currentJobInfo, language)
     }
 
     fun importJobTextFromImage(uri: Uri, append: Boolean = false) {
@@ -1215,6 +1228,8 @@ class LetterStudioViewModel @JvmOverloads constructor(
                         }
                     )
                 }
+                val latestState = _uiState.value
+                jobDraftStore.saveDraft(latestState.jobInfo, latestState.targetLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: NoReadableTextException) {
@@ -1251,6 +1266,10 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun goToStep(step: Int) {
         if (step in 0..3) {
+            if (step == 3 && !validateStep(2)) {
+                _uiState.update { it.copy(activeStep = 2, isInStudio = false, generationError = null) }
+                return
+            }
             _uiState.update { it.copy(activeStep = step, isInStudio = false, generationError = null) }
         }
     }
@@ -1327,12 +1346,15 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 )
                 repository.saveLetterPackage(pkg)
 
-                var updatedAccount: UserAccount = account
+                // Always record today's usage on this physical device (for both free and paid letters)
+                // so switching accounts or creating a new account cannot expose the free daily letter again.
+                authTokenStore.saveDeviceFreeLetterDate(todayKey)
+                repository.markFreeLetterUsedToday(account.mobileNumber, todayKey)
+                val mergedUsedDate = resolveEffectiveFreeLetterDate(effectiveAccount.lastFreeLetterDate, todayKey)
+
+                var updatedAccount: UserAccount = effectiveAccount.copy(lastFreeLetterDate = mergedUsedDate)
                 val chargeMessage: String
                 if (isFreeDailyLetter) {
-                    authTokenStore.saveDeviceFreeLetterDate(todayKey)
-                    repository.markFreeLetterUsedToday(account.mobileNumber, todayKey)
-                    updatedAccount = account.copy(lastFreeLetterDate = todayKey)
                     chargeMessage = "Free daily letter prepared. Next letter today costs ${PasswordHasher.formatTsh(LETTER_COST_TSH)}."
                 } else {
                     val token = authTokenStore.getToken().ifBlank { account.authToken }
@@ -1353,7 +1375,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
                                 transactions = snapshot.transactions.takeIf { it.isNotEmpty() },
                                 replaceTransactions = snapshot.transactions.isNotEmpty()
                             )
-                            updatedAccount = account.copy(balanceTsh = newBal)
+                            updatedAccount = updatedAccount.copy(balanceTsh = newBal)
                             remoteDeducted = true
                         }.onFailure { err ->
                             Log.w(TAG, "Remote deduct failed after letter generation; falling back to local ledger", err)
@@ -1366,21 +1388,37 @@ class LetterStudioViewModel @JvmOverloads constructor(
                             description = chargeDesc
                         )
                         if (deductedLocally) {
-                            updatedAccount = account.copy(balanceTsh = (account.balanceTsh - LETTER_COST_TSH).coerceAtLeast(0L))
+                            updatedAccount = updatedAccount.copy(
+                                balanceTsh = (account.balanceTsh - LETTER_COST_TSH).coerceAtLeast(0L)
+                            )
                         }
                     }
                     chargeMessage = "Application Letters prepared • ${PasswordHasher.formatTsh(LETTER_COST_TSH)} deducted"
                 }
 
+                // Clear saved Target Job Details draft automatically once the letter is generated.
+                jobDraftStore.clearDraft()
+
                 val finalAccount = updatedAccount
                 _uiState.update {
+                    val nextDeviceDate = resolveEffectiveFreeLetterDate(it.deviceFreeLetterDate, todayKey)
                     it.copy(
                         isGenerating = false,
                         isInStudio = true,
+                        deviceFreeLetterDate = nextDeviceDate,
                         currentAccount = it.currentAccount?.copy(
                             balanceTsh = finalAccount.balanceTsh,
-                            lastFreeLetterDate = finalAccount.lastFreeLetterDate
+                            lastFreeLetterDate = resolveEffectiveFreeLetterDate(
+                                accountDate = finalAccount.lastFreeLetterDate,
+                                deviceDate = nextDeviceDate
+                            )
                         ),
+                        jobInfo = JobInfo(),
+                        importedImagePreview = null,
+                        importedImageWordCount = 0,
+                        importedImageLineCount = 0,
+                        imageImportError = null,
+                        formErrors = emptyMap(),
                         currentPackage = pkg,
                         activeTab = StudioTab.APPLICATION,
                         isEditing = false,
@@ -1647,6 +1685,7 @@ class LetterStudioViewModel @JvmOverloads constructor(
             return
         }
         val hasProfile = _uiState.value.hasSavedPersonalDetails
+        jobDraftStore.clearDraft()
         _uiState.update {
             it.copy(
                 activeStep = if (hasProfile) 2 else 0,
@@ -1717,8 +1756,8 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
 
         if (step == 2) {
-            if (state.jobInfo.jobTitle.isBlank()) errors["jobTitle"] = "Target job title is required"
-            if (state.jobInfo.companyName.isBlank()) errors["companyName"] = "Company name is required"
+            if (state.jobInfo.jobTitle.isBlank()) errors["jobTitle"] = "Nilazima kujaza hapa"
+            if (state.jobInfo.companyName.isBlank()) errors["companyName"] = "Nilazima kujaza hapa"
             if (state.jobInfo.experienceType == ExperienceMatchType.YES && state.jobInfo.previousCompany.isBlank()) {
                 errors["previousCompany"] = "Enter the company where you worked"
             }
@@ -1735,7 +1774,17 @@ class LetterStudioViewModel @JvmOverloads constructor(
             }
         }
 
-        _uiState.update { it.copy(formErrors = errors) }
+        val immediateRequiredAlert = if (errors.containsKey("jobTitle") || errors.containsKey("companyName")) {
+            "Nilazima kujaza hapa"
+        } else {
+            null
+        }
+        _uiState.update {
+            it.copy(
+                formErrors = errors,
+                snackbarMessage = immediateRequiredAlert ?: it.snackbarMessage
+            )
+        }
         return errors.isEmpty()
     }
 }

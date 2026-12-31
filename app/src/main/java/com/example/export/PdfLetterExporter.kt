@@ -1,7 +1,9 @@
 package com.example.export
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
@@ -79,6 +81,11 @@ object PdfLetterExporter {
         }.getOrDefault(false)
     }
 
+    data class SavedPdfResult(
+        val fileName: String,
+        val uri: Uri
+    )
+
     /**
      * Automatically saves the PDF directly into the device Downloads folder
      * without launching a file picker or requesting broad storage permissions.
@@ -92,7 +99,7 @@ object PdfLetterExporter {
         standard: RegionalStandard,
         layoutConfig: DocumentLayoutConfig,
         jobInfo: JobInfo = JobInfo()
-    ): Result<String> = runCatching {
+    ): Result<SavedPdfResult> = runCatching {
         val bytes = buildPdfBytes(context, personalInfo, professionalInfo, letterText, standard, layoutConfig, jobInfo)
         val safeName = fileName.replace(Regex("[^A-Za-z0-9_.-]"), "_")
             .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
@@ -119,7 +126,7 @@ object PdfLetterExporter {
                 resolver.delete(itemUri, null, null)
                 throw e
             }
-            safeName
+            SavedPdfResult(fileName = safeName, uri = itemUri)
         } else {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                 ?: File(context.filesDir, "downloads")
@@ -129,7 +136,45 @@ object PdfLetterExporter {
                 out.write(bytes)
                 out.flush()
             }
-            safeName
+            val fileUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                target
+            )
+            SavedPdfResult(fileName = safeName, uri = fileUri)
+        }
+    }
+
+    /**
+     * Opens the saved PDF document with the user's preferred PDF viewer app.
+     * Uses ClipData + FLAG_GRANT_READ_URI_PERMISSION for reliable cross-app access.
+     */
+    fun openPdfDocument(
+        context: Context,
+        uri: Uri,
+        title: String? = null
+    ): Boolean {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            clipData = ClipData.newRawUri(title ?: "PDF Document", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return runCatching {
+            context.startActivity(viewIntent)
+            true
+        }.getOrElse {
+            runCatching {
+                val chooser = Intent.createChooser(viewIntent, title ?: "Fungua PDF").apply {
+                    if (context !is android.app.Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(chooser)
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -462,6 +507,7 @@ object PdfLetterExporter {
 
         val topNamePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = TOP_NAME_FONT_SIZE_PT
         }
         val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -470,10 +516,12 @@ object PdfLetterExporter {
         }
         val metaBoldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = META_FONT_SIZE_PT
         }
         val subjectBoldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = SUBJECT_FONT_SIZE_PT
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -482,6 +530,7 @@ object PdfLetterExporter {
         }
         val bodyBoldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = BODY_FONT_SIZE_PT
         }
 
@@ -665,6 +714,7 @@ object PdfLetterExporter {
 
         val topNamePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(arimoTypeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = TOP_NAME_FONT_SIZE_PT
             color = inkBlack
         }
@@ -675,11 +725,13 @@ object PdfLetterExporter {
         }
         val metaBoldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(arimoTypeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = META_FONT_SIZE_PT
             color = inkBlack
         }
         val subjectBoldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(arimoTypeface, Typeface.BOLD)
+            isFakeBoldText = true
             textSize = SUBJECT_FONT_SIZE_PT
             color = inkBlack
         }

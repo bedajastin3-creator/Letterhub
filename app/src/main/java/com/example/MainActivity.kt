@@ -521,6 +521,7 @@ fun LetterHubAppRoot(
                         onOpenSavedLettersClick = { viewModel.setArchiveSheetVisible(true) },
                         showLetterFeeDialog = state.showLetterFeeDialog,
                         onDismissLetterFeeDialog = { viewModel.dismissLetterFeeDialog() },
+                        deviceFreeLetterDate = state.deviceFreeLetterDate,
                         modifier = Modifier
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
@@ -571,8 +572,17 @@ fun LetterHubAppRoot(
                                             )
                                         }
                                         isDownloadingPdf = false
-                                        result.onSuccess { savedName ->
-                                            viewModel.showMessage("Barua imepakuliwa (Downloads): $savedName")
+                                        result.onSuccess { saved ->
+                                            val opened = PdfLetterExporter.openPdfDocument(
+                                                context = context,
+                                                uri = saved.uri,
+                                                title = saved.fileName
+                                            )
+                                            if (opened) {
+                                                viewModel.showMessage("Barua imepakuliwa (Downloads): ${saved.fileName}")
+                                            } else {
+                                                viewModel.showMessage("Barua imepakuliwa (${saved.fileName}). Hakuna programu ya kufungua PDF.")
+                                            }
                                         }.onFailure {
                                             viewModel.showMessage("Imeshindikana kupakua barua PDF")
                                         }

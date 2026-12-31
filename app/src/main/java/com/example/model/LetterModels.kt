@@ -31,6 +31,24 @@ fun formatPoBoxForLanguage(text: String, targetLanguage: TargetLanguage): String
     return PO_BOX_TO_SLP_REGEX.replace(text, "S.L.P")
 }
 
+/**
+ * Extracts only the numeric digits from any P.O. Box / S.L.P value (e.g. "P.O. Box: 3535" -> "3535").
+ */
+fun extractPoBoxDigits(raw: String): String = raw.filter { it.isDigit() }
+
+/**
+ * Formats postal box digits with the appropriate automatic prefix ("P.O. Box: 3535" or "S.L.P: 3535").
+ */
+fun formatPoBoxWithPrefix(
+    digitsOrRaw: String,
+    isSwahili: Boolean = false
+): String {
+    val digits = extractPoBoxDigits(digitsOrRaw)
+    if (digits.isBlank()) return ""
+    val prefix = if (isSwahili) "S.L.P:" else "P.O. Box:"
+    return "$prefix $digits"
+}
+
 fun localizePersonalInfoForLanguage(
     personalInfo: PersonalInfo,
     targetLanguage: TargetLanguage
@@ -257,6 +275,58 @@ enum class ExperienceMatchType(val label: String) {
     NO("No")
 }
 
+enum class ExperienceDurationUnit(
+    val labelEn: String,
+    val labelSw: String,
+    val minValue: Int,
+    val maxValue: Int
+) {
+    WEEKS("Weeks", "Wiki", 1, 3),
+    MONTHS("Months", "Miezi", 1, 11),
+    YEARS("Years", "Miaka", 1, 20);
+
+    val allowedValues: List<Int>
+        get() = (minValue..maxValue).toList()
+
+    fun displayLabel(isSwahili: Boolean): String = if (isSwahili) labelSw else labelEn
+
+    fun clamp(value: Int): Int = value.coerceIn(minValue, maxValue)
+}
+
+fun formatExperienceDuration(
+    amount: Int,
+    unit: ExperienceDurationUnit,
+    isSwahili: Boolean = false
+): String {
+    val clamped = unit.clamp(amount)
+    return if (isSwahili) {
+        when (unit) {
+            ExperienceDurationUnit.WEEKS -> "wiki $clamped"
+            ExperienceDurationUnit.MONTHS -> if (clamped == 1) "mwezi 1" else "miezi $clamped"
+            ExperienceDurationUnit.YEARS -> if (clamped == 1) "mwaka 1" else "miaka $clamped"
+        }
+    } else {
+        when (unit) {
+            ExperienceDurationUnit.WEEKS -> if (clamped == 1) "1 week" else "$clamped weeks"
+            ExperienceDurationUnit.MONTHS -> if (clamped == 1) "1 month" else "$clamped months"
+            ExperienceDurationUnit.YEARS -> if (clamped == 1) "1 year" else "$clamped years"
+        }
+    }
+}
+
+fun formatExperienceDurationSentence(
+    amount: Int,
+    unit: ExperienceDurationUnit,
+    isSwahili: Boolean = false
+): String {
+    val phrase = formatExperienceDuration(amount, unit, isSwahili)
+    return if (isSwahili) {
+        "${phrase.replaceFirstChar { it.uppercase() }} ya uzoefu"
+    } else {
+        "$phrase of experience"
+    }
+}
+
 data class ProfessionalInfo(
     val highestEducation: String = "",
     val university: String = "",
@@ -274,6 +344,7 @@ data class JobInfo(
     val jobUrl: String = "",
     val experienceType: ExperienceMatchType = ExperienceMatchType.NO,
     val experienceYears: Int = 1,
+    val experienceUnit: ExperienceDurationUnit = ExperienceDurationUnit.YEARS,
     val previousCompany: String = "",
     val relatedPosition: String = "",
     val includeEducationInLetter: Boolean? = null
@@ -487,7 +558,7 @@ data class UserAccount(
     val lastFreeLetterDate: String = ""
 ) {
     fun hasFreeLetterAvailableToday(todayKey: String = currentLocalDayKey()): Boolean =
-        lastFreeLetterDate != todayKey
+        lastFreeLetterDate.trim() < todayKey.trim()
 
     fun canCreateLetterToday(todayKey: String = currentLocalDayKey()): Boolean =
         hasFreeLetterAvailableToday(todayKey) || balanceTsh >= LETTER_COST_TSH

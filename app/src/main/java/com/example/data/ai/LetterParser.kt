@@ -20,8 +20,8 @@ object LetterParser {
     private val singleAsteriskRegex = Regex("\\*+")
     private val htmlTagRegex = Regex("</?[a-zA-Z0-9\\s=\"'-]*>")
     private val subjectRegex = Regex("^(REF:|RE:|SUBJECT:|YAH:|YAHUSU:|KUT:|SOMO:|MAOMBI YA)", RegexOption.IGNORE_CASE)
-    private val poBoxSplitRegex = Regex("(P\\.?\\s*O?\\.?\\s*Box:?\\s*\\d+)\\s+([A-Z])", RegexOption.IGNORE_CASE)
-    private val poBoxLineRegex = Regex("\\bP\\.?\\s*O?\\.?\\s*Box\\b", RegexOption.IGNORE_CASE)
+    private val poBoxSplitRegex = Regex("((?:P\\.?\\s*O?\\.?\\s*Box|S\\.?\\s*L\\.?\\s*P):?\\s*\\d+)\\s+([A-Z])", RegexOption.IGNORE_CASE)
+    private val poBoxLineRegex = Regex("\\b(?:P\\.?\\s*O?\\.?\\s*Box|S\\.?\\s*L\\.?\\s*P)\\b", RegexOption.IGNORE_CASE)
     private val locationPrefixRegex = Regex("^(location|street|ward|area|suburb|mtaa)\\s*:\\s*", RegexOption.IGNORE_CASE)
     private val recipientTitleRegex = Regex(
         "^(to\\s*:?|attn\\s*:?|the\\s+)?(human\\s+resources|hr|hiring|recruitment|talent\\s+acquisition|managing|general)\\s*(manager|director|officer|lead|team|department|head)?[.,:]*$",
@@ -297,11 +297,16 @@ object LetterParser {
                 education.isNotBlank() -> "Nina elimu ya $education."
                 else -> "Nina sifa zinazokidhi mahitaji ya nafasi hii."
             }
+            val swDuration = com.example.model.formatExperienceDuration(
+                amount = jobInfo.experienceYears,
+                unit = jobInfo.experienceUnit,
+                isSwahili = true
+            )
             val expClause = when (jobInfo.experienceType) {
                 ExperienceMatchType.YES ->
-                    "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} katika nafasi ya $role ndani ya ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimejenga uwezo imara wa utendaji."
+                    "Kupitia uzoefu wangu wa $swDuration katika nafasi ya $role ndani ya ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimejenga uwezo imara wa utendaji."
                 ExperienceMatchType.RELATED ->
-                    "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} kama ${jobInfo.relatedPosition.ifBlank { "mtumishi" }} katika ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimepata ujuzi unaoendana moja kwa moja na majukumu haya."
+                    "Kupitia uzoefu wangu wa $swDuration kama ${jobInfo.relatedPosition.ifBlank { "mtumishi" }} katika ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimepata ujuzi unaoendana moja kwa moja na majukumu haya."
                 ExperienceMatchType.NO ->
                     "Niko tayari kujifunza kwa haraka na kutumia uwezo wangu kuchangia mafanikio ya taasisi yenu."
             }
@@ -319,11 +324,16 @@ object LetterParser {
             education.isNotBlank() -> "I hold $education, equipping me with strong foundations for this role."
             else -> "My background and training align closely with the duties of this position."
         }
+        val enDuration = com.example.model.formatExperienceDuration(
+            amount = jobInfo.experienceYears,
+            unit = jobInfo.experienceUnit,
+            isSwahili = false
+        )
         val expSentence = when (jobInfo.experienceType) {
             ExperienceMatchType.YES ->
-                "With ${jobInfo.experienceYears.coerceAtLeast(1)} year(s) of hands-on experience as a $role at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have developed dependable execution and strong teamwork."
+                "With $enDuration of hands-on experience as a $role at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have developed dependable execution and strong teamwork."
             ExperienceMatchType.RELATED ->
-                "Through ${jobInfo.experienceYears.coerceAtLeast(1)} year(s) of related experience as a ${jobInfo.relatedPosition.ifBlank { "specialist" }} at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have built transferable skills well suited to $company."
+                "Through $enDuration of related experience as a ${jobInfo.relatedPosition.ifBlank { "specialist" }} at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have built transferable skills well suited to $company."
             ExperienceMatchType.NO ->
                 "I bring strong dedication, integrity, and readiness to contribute effectively within $company."
         }

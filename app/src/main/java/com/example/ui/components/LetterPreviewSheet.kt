@@ -139,7 +139,7 @@ fun LetterPreviewSheet(
                 Text(
                     text = personalInfo.fullName,
                     fontFamily = ArialBusinessFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     fontSize = topNameSp,
                     lineHeight = topNameLineHeightSp,
                     color = paperBlack,
@@ -182,7 +182,7 @@ fun LetterPreviewSheet(
                         Text(
                             text = line,
                             fontFamily = ArialBusinessFamily,
-                            fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (index == 0) FontWeight.ExtraBold else FontWeight.Normal,
                             fontSize = metaSp,
                             lineHeight = metaLineHeightSp,
                             color = paperBlack
@@ -209,7 +209,7 @@ fun LetterPreviewSheet(
                 Text(
                     text = cleanSubject.uppercase(),
                     fontFamily = ArialBusinessFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     fontSize = metaSp,
                     lineHeight = metaLineHeightSp,
                     color = paperBlack,
@@ -228,7 +228,7 @@ fun LetterPreviewSheet(
                 Text(
                     text = paragraph,
                     fontFamily = ArialBusinessFamily,
-                    fontWeight = if (isRefHeading) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (isRefHeading) FontWeight.ExtraBold else FontWeight.Normal,
                     fontSize = if (isRefHeading) metaSp else bodySp,
                     lineHeight = if (isRefHeading) metaLineHeightSp else bodyLineHeightSp,
                     color = paperBlack,
@@ -286,7 +286,7 @@ fun LetterPreviewSheet(
                 Text(
                     text = personalInfo.fullName,
                     fontFamily = ArialBusinessFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     fontSize = metaSp,
                     lineHeight = metaLineHeightSp,
                     color = paperBlack

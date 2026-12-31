@@ -15,7 +15,9 @@ import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
+import com.example.model.currentLocalDayKey
 import com.example.model.isDatabaseAdmin
+import com.example.model.resolveEffectiveFreeLetterDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -176,7 +178,13 @@ class LocalLetterRepository(private val dao: LetterDao) {
             role = resolvedRole,
             serverIsAdmin = isAdmin
         )
-        val preservedFreeLetterDate = existing?.lastFreeLetterDate.orEmpty()
+        val deviceMaxAccountDate = dao.getLatestFreeLetterDateAcrossAccounts()
+        val latestLetterDay = dao.getLatestLetterCreatedAt()?.let { currentLocalDayKey(it) }.orEmpty()
+        val preservedFreeLetterDate = listOf(
+            existing?.lastFreeLetterDate.orEmpty(),
+            deviceMaxAccountDate,
+            latestLetterDay
+        ).fold("") { acc, next -> resolveEffectiveFreeLetterDate(acc, next) }
 
         dao.clearAllSessions()
         val entity = UserAccountEntity(
@@ -205,6 +213,12 @@ class LocalLetterRepository(private val dao: LetterDao) {
             isAdmin = entity.isAdmin,
             lastFreeLetterDate = entity.lastFreeLetterDate
         )
+    }
+
+    suspend fun getDeviceWideLatestFreeLetterDate(): String {
+        val maxAccountDate = dao.getLatestFreeLetterDateAcrossAccounts()
+        val latestLetterDay = dao.getLatestLetterCreatedAt()?.let { currentLocalDayKey(it) }.orEmpty()
+        return resolveEffectiveFreeLetterDate(maxAccountDate, latestLetterDay)
     }
 
     suspend fun logoutAccount() {

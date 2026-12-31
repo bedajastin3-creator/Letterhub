@@ -54,6 +54,12 @@ interface LetterDao {
     @Query("UPDATE user_accounts SET lastFreeLetterDate = :dayKey WHERE mobileNumber = :mobile")
     suspend fun setLastFreeLetterDate(mobile: String, dayKey: String)
 
+    @Query("SELECT COALESCE(MAX(lastFreeLetterDate), '') FROM user_accounts")
+    suspend fun getLatestFreeLetterDateAcrossAccounts(): String
+
+    @Query("SELECT MAX(createdAtMillis) FROM letter_records")
+    suspend fun getLatestLetterCreatedAt(): Long?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWalletTransaction(tx: WalletTransactionEntity)
 

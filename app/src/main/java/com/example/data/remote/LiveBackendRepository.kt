@@ -1020,16 +1020,26 @@ class LiveBackendRepository(
 
         val includeEducation = com.example.model.resolveIncludeEducation(jobInfo, professionalInfo)
         val educationSummary = if (includeEducation) buildEducationSummary(professionalInfo) else ""
+        val expDurationEn = com.example.model.formatExperienceDuration(
+            amount = jobInfo.experienceYears,
+            unit = jobInfo.experienceUnit,
+            isSwahili = false
+        )
+        val numericYearsParam = if (jobInfo.experienceUnit == com.example.model.ExperienceDurationUnit.YEARS) {
+            jobInfo.experienceUnit.clamp(jobInfo.experienceYears).toString()
+        } else {
+            "0"
+        }
         val (effectiveYears, effectiveRole, experienceContextNote) = when (jobInfo.experienceType) {
             ExperienceMatchType.YES -> Triple(
-                jobInfo.experienceYears.coerceAtLeast(1).toString(),
+                numericYearsParam,
                 "${jobInfo.jobTitle} at ${jobInfo.previousCompany}",
-                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has ${jobInfo.experienceYears.coerceAtLeast(1)} years of direct experience as ${jobInfo.jobTitle} at ${jobInfo.previousCompany}. Highlight this experience.]"
+                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has EXACTLY $expDurationEn of direct experience as ${jobInfo.jobTitle} at ${jobInfo.previousCompany}. Use '$expDurationEn' exactly — do NOT change the unit to years if it is weeks or months.]"
             )
             ExperienceMatchType.RELATED -> Triple(
-                jobInfo.experienceYears.coerceAtLeast(1).toString(),
+                numericYearsParam,
                 "${jobInfo.relatedPosition} at ${jobInfo.previousCompany}",
-                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has ${jobInfo.experienceYears.coerceAtLeast(1)} years of related experience as ${jobInfo.relatedPosition} at ${jobInfo.previousCompany}. Highlight transferable skills from ${jobInfo.relatedPosition} to ${jobInfo.jobTitle}.]"
+                "\n\n[APPLICANT EXPERIENCE CONTEXT: Applicant has EXACTLY $expDurationEn of related experience as ${jobInfo.relatedPosition} at ${jobInfo.previousCompany}. Use '$expDurationEn' exactly — do NOT change the unit to years if it is weeks or months. Highlight transferable skills from ${jobInfo.relatedPosition} to ${jobInfo.jobTitle}.]"
             )
             ExperienceMatchType.NO -> Triple(
                 "0",

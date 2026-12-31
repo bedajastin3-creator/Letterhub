@@ -910,6 +910,17 @@ class LetterStudioUnitTest {
 
         // Clock rollback (device recorded later date than reported today) -> still blocked
         assertFalse(com.example.model.hasFreeLetterAvailable("", today, yesterday))
+
+        // UserAccount.hasFreeLetterAvailableToday also blocks clock rollback
+        val futureUsedAccount = com.example.model.UserAccount(
+            mobileNumber = "0712000000",
+            fullName = "New Account",
+            balanceTsh = 0L,
+            lastFreeLetterDate = today
+        )
+        assertFalse(futureUsedAccount.hasFreeLetterAvailableToday(yesterday))
+        assertFalse(futureUsedAccount.hasFreeLetterAvailableToday(today))
+        assertTrue(futureUsedAccount.hasFreeLetterAvailableToday(tomorrow))
     }
 
     @Test
@@ -973,5 +984,109 @@ class LetterStudioUnitTest {
         )
 
         assertEquals("", com.example.data.ocr.JobImageTextExtractor.cleanupExtractedText("   \n\t\n  "))
+    }
+
+    @Test
+    fun `po box digits helper strips non digits and auto prefixes English and Swahili addresses`() {
+        assertEquals("3535", com.example.model.extractPoBoxDigits("P.O. Box: 3535"))
+        assertEquals("3535", com.example.model.extractPoBoxDigits("S.L.P 3535"))
+        assertEquals("1414", com.example.model.extractPoBoxDigits("abc 14-14!"))
+        assertEquals("", com.example.model.extractPoBoxDigits("P.O. Box"))
+
+        assertEquals("P.O. Box: 3535", com.example.model.formatPoBoxWithPrefix("3535", isSwahili = false))
+        assertEquals("S.L.P: 3535", com.example.model.formatPoBoxWithPrefix("3535", isSwahili = true))
+        assertEquals("", com.example.model.formatPoBoxWithPrefix("", isSwahili = true))
+
+        assertEquals(
+            "P.O. Box: 3535, Dodoma",
+            com.example.ui.components.combinePoBoxDigitsAddress("3535", "Dodoma", isSwahili = false)
+        )
+        assertEquals(
+            "S.L.P: 3535, Dodoma",
+            com.example.ui.components.combinePoBoxDigitsAddress("3535", "Dodoma", isSwahili = true)
+        )
+
+        // Swahili conversion preserves automatic colon format
+        assertEquals(
+            "S.L.P: 3535, Dodoma",
+            com.example.model.formatPoBoxForLanguage("P.O. Box: 3535, Dodoma", TargetLanguage.SWAHILI)
+        )
+
+        // LetterParser recognizes S.L.P: when splitting applicant location & box lines
+        assertEquals(
+            listOf("S.L.P: 3535", "Dodoma"),
+            LetterParser.formatCandidateAddressLines("Mikocheni, S.L.P: 3535, Dodoma")
+        )
+        assertEquals(
+            listOf("CRDB Bank", "S.L.P: 3535", "Dar es Salaam"),
+            LetterParser.formatEmployerLines("S.L.P: 3535\nDar es Salaam", fallbackCompanyName = "CRDB Bank")
+        )
+    }
+
+    @Test
+    fun `experience duration supports weeks 1 to 3 months 1 to 8 years 1 to 20 and formats bodies accurately`() {
+        assertEquals(listOf(1, 2, 3), com.example.model.ExperienceDurationUnit.WEEKS.allowedValues)
+        assertEquals((1..11).toList(), com.example.model.ExperienceDurationUnit.MONTHS.allowedValues)
+        assertEquals((1..20).toList(), com.example.model.ExperienceDurationUnit.YEARS.allowedValues)
+
+        assertEquals(3, com.example.model.ExperienceDurationUnit.WEEKS.clamp(10))
+        assertEquals(11, com.example.model.ExperienceDurationUnit.MONTHS.clamp(12))
+        assertEquals(1, com.example.model.ExperienceDurationUnit.YEARS.clamp(0))
+
+        assertEquals("2 months", com.example.model.formatExperienceDuration(2, com.example.model.ExperienceDurationUnit.MONTHS, false))
+        assertEquals("miezi 2", com.example.model.formatExperienceDuration(2, com.example.model.ExperienceDurationUnit.MONTHS, true))
+        assertEquals("2 months of experience", com.example.model.formatExperienceDurationSentence(2, com.example.model.ExperienceDurationUnit.MONTHS, false))
+        assertEquals("Miezi 2 ya uzoefu", com.example.model.formatExperienceDurationSentence(2, com.example.model.ExperienceDurationUnit.MONTHS, true))
+        assertEquals("1 week", com.example.model.formatExperienceDuration(1, com.example.model.ExperienceDurationUnit.WEEKS, false))
+        assertEquals("wiki 3", com.example.model.formatExperienceDuration(3, com.example.model.ExperienceDurationUnit.WEEKS, true))
+
+        val monthsJob = JobInfo(
+            jobTitle = "Cashier",
+            companyName = "CRDB Bank",
+            experienceType = com.example.model.ExperienceMatchType.YES,
+            experienceYears = 2,
+            experienceUnit = com.example.model.ExperienceDurationUnit.MONTHS,
+            previousCompany = "NMB Bank"
+        )
+        val enBody = LetterParser.buildFallbackBody(PersonalInfo(), ProfessionalInfo(), monthsJob, TargetLanguage.ENGLISH)
+        assertTrue(enBody.contains("2 months"))
+        assertFalse(enBody.contains("2 year"))
+
+        val swBody = LetterParser.buildFallbackBody(PersonalInfo(), ProfessionalInfo(), monthsJob, TargetLanguage.SWAHILI)
+        assertTrue(swBody.contains("miezi 2"))
+        assertFalse(swBody.contains("miaka 2"))
+    }
+
+    @Test
+    fun `job draft store helpers detect meaningful content and round trip enums and flags`() {
+        assertFalse(com.example.data.local.JobDraftStore.hasMeaningfulJobContent(JobInfo()))
+        assertTrue(com.example.data.local.JobDraftStore.hasMeaningfulJobContent(JobInfo(jobTitle = "Accountant")))
+        assertTrue(com.example.data.local.JobDraftStore.hasMeaningfulJobContent(JobInfo(companyName = "NMB Bank")))
+        assertTrue(com.example.data.local.JobDraftStore.hasMeaningfulJobContent(JobInfo(jobDescription = "Vacancy details")))
+        assertTrue(com.example.data.local.JobDraftStore.hasMeaningfulJobContent(JobInfo(includeEducationInLetter = true)))
+
+        assertEquals("true", com.example.data.local.JobDraftStore.encodeNullableBoolean(true))
+        assertEquals("false", com.example.data.local.JobDraftStore.encodeNullableBoolean(false))
+        assertEquals("", com.example.data.local.JobDraftStore.encodeNullableBoolean(null))
+        assertEquals(true, com.example.data.local.JobDraftStore.decodeNullableBoolean("true"))
+        assertEquals(false, com.example.data.local.JobDraftStore.decodeNullableBoolean("false"))
+        assertEquals(null, com.example.data.local.JobDraftStore.decodeNullableBoolean(""))
+
+        assertEquals(
+            com.example.model.ExperienceMatchType.RELATED,
+            com.example.data.local.JobDraftStore.parseExperienceMatchType("RELATED")
+        )
+        assertEquals(
+            com.example.model.ExperienceMatchType.NO,
+            com.example.data.local.JobDraftStore.parseExperienceMatchType("invalid")
+        )
+        assertEquals(
+            com.example.model.ExperienceDurationUnit.MONTHS,
+            com.example.data.local.JobDraftStore.parseExperienceDurationUnit("MONTHS")
+        )
+        assertEquals(
+            TargetLanguage.SWAHILI,
+            com.example.data.local.JobDraftStore.parseTargetLanguage("SWAHILI")
+        )
     }
 }

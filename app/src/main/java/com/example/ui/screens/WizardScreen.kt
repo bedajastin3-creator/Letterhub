@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
@@ -44,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,17 +70,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import com.example.model.ExperienceMatchType
 import com.example.model.TargetLanguage
+import com.example.model.extractPoBoxDigits
 import com.example.model.suggestSwahiliJobTitle
 import com.example.ui.components.CountryGridSelector
+import com.example.ui.components.ExperienceDurationDropdowns
 import com.example.ui.components.HeroStudioBanner
 import com.example.ui.components.JobImageImportSection
 import com.example.ui.components.LabeledTextField
+import com.example.ui.components.PoBoxDigitsField
 import com.example.ui.components.RecruitmentCoachCard
 import com.example.ui.components.SearchableTanzaniaRegionField
 import com.example.ui.components.SignatureSectionCard
 import com.example.ui.components.SkillChipsPreview
 import com.example.ui.components.WizardStepperBar
-import com.example.ui.components.combineCompanyAddress
+import com.example.ui.components.combinePoBoxDigitsAddress
 import com.example.ui.components.rememberKeyboardVisibilityTrigger
 import com.example.ui.components.splitCompanyAddress
 import com.example.ui.components.studioTextFieldColors
@@ -289,8 +290,8 @@ private fun FlatStepSectionShell(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.5.sp,
                             letterSpacing = (-0.3).sp
                         ),
                         color = MaterialTheme.colorScheme.onSurface
@@ -326,7 +327,7 @@ private fun StepProfileSection(
 
     if (lastSyncedPersonalAddress != state.personalInfo.address) {
         val (parsedBox, parsedRegion) = splitCompanyAddress(state.personalInfo.address)
-        personalPoBox = parsedBox
+        personalPoBox = extractPoBoxDigits(parsedBox)
         personalRegion = parsedRegion
         lastSyncedPersonalAddress = state.personalInfo.address
     }
@@ -363,16 +364,20 @@ private fun StepProfileSection(
             errorMessage = state.formErrors["phone"],
             testTag = "input_phone"
         )
-        LabeledTextField(
-            value = personalPoBox,
-            onValueChange = { v ->
-                personalPoBox = v
-                val combined = combineCompanyAddress(v, personalRegion)
+        PoBoxDigitsField(
+            digits = personalPoBox,
+            onDigitsChange = { digits ->
+                personalPoBox = digits
+                val combined = combinePoBoxDigitsAddress(
+                    digitsOrRaw = digits,
+                    region = personalRegion,
+                    isSwahili = state.targetLanguage == TargetLanguage.SWAHILI
+                )
                 lastSyncedPersonalAddress = combined
                 viewModel.updatePersonalInfo { it.copy(address = combined) }
             },
-            label = "P.O. Box / S.L.P",
-            placeholder = "Mfano: P.O. Box 1231",
+            label = if (state.targetLanguage == TargetLanguage.SWAHILI) "S.L.P" else "P.O. Box / S.L.P",
+            isSwahili = state.targetLanguage == TargetLanguage.SWAHILI,
             isRequired = true,
             errorMessage = state.formErrors["address"],
             testTag = "input_address"
@@ -383,7 +388,11 @@ private fun StepProfileSection(
             placeholder = "Chagua Mkoa (Select Region)",
             onRegionSelected = { region ->
                 personalRegion = region
-                val combined = combineCompanyAddress(personalPoBox, region)
+                val combined = combinePoBoxDigitsAddress(
+                    digitsOrRaw = personalPoBox,
+                    region = region,
+                    isSwahili = state.targetLanguage == TargetLanguage.SWAHILI
+                )
                 lastSyncedPersonalAddress = combined
                 viewModel.updatePersonalInfo { it.copy(address = combined) }
             },
@@ -542,137 +551,12 @@ private fun StepJobSection(
 
     if (lastSyncedAddress != state.jobInfo.companyAddress) {
         val (parsedBox, parsedRegion) = splitCompanyAddress(state.jobInfo.companyAddress)
-        poBoxText = parsedBox
+        poBoxText = extractPoBoxDigits(parsedBox)
         selectedRegion = parsedRegion
         lastSyncedAddress = state.jobInfo.companyAddress
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Import Job with URL section right at the top
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .background(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            RoundedCornerShape(10.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "Import Job from URL",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Paste link ya tangazo kujaza taarifa moja kwa moja.",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                    )
-                }
-            }
-            val urlRequester = remember { BringIntoViewRequester() }
-            var urlFocused by remember { mutableStateOf(false) }
-            var urlSize by remember { mutableStateOf(IntSize.Zero) }
-
-            rememberKeyboardVisibilityTrigger(
-                isFocused = urlFocused,
-                textLength = state.jobInfo.jobUrl.length,
-                requester = urlRequester,
-                fieldSize = urlSize
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bringIntoViewRequester(urlRequester)
-                    .onSizeChanged { urlSize = it },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = state.jobInfo.jobUrl,
-                    onValueChange = { v -> viewModel.updateJobInfo { it.copy(jobUrl = v) } },
-                    placeholder = {
-                        Text(
-                            text = "https://...",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { urlFocused = it.isFocused }
-                        .testTag("input_job_url")
-                )
-                Button(
-                    onClick = { viewModel.importJobFromUrl() },
-                    enabled = !state.isImportingUrl,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .heightIn(min = 52.dp)
-                        .testTag("btn_import_url")
-                ) {
-                    if (state.isImportingUrl) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Import",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
-                            )
-                        )
-                    }
-                }
-            }
-            if (!state.urlImportError.isNullOrBlank()) {
-                Text(
-                    text = state.urlImportError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         JobImageImportSection(
             isExtracting = state.isImportingImage,
             previewBitmap = state.importedImagePreview,
@@ -883,16 +767,20 @@ private fun StepJobSection(
                 testTag = "input_company_name"
             )
 
-            LabeledTextField(
-                value = poBoxText,
-                onValueChange = { v ->
-                    poBoxText = v
-                    val combined = combineCompanyAddress(v, selectedRegion)
+            PoBoxDigitsField(
+                digits = poBoxText,
+                onDigitsChange = { digits ->
+                    poBoxText = digits
+                    val combined = combinePoBoxDigitsAddress(
+                        digitsOrRaw = digits,
+                        region = selectedRegion,
+                        isSwahili = isSwahili
+                    )
                     lastSyncedAddress = combined
                     viewModel.updateJobInfo { it.copy(companyAddress = combined) }
                 },
                 label = if (isSwahili) "S.L.P ya Kampuni" else "P.O. Box / S.L.P ya Kampuni",
-                placeholder = if (isSwahili) "Mfano: S.L.P 1414" else "Mfano: P.O. Box 1414",
+                isSwahili = isSwahili,
                 testTag = "input_company_address"
             )
 
@@ -902,7 +790,11 @@ private fun StepJobSection(
                 placeholder = "Chagua Mkoa (Select Region)",
                 onRegionSelected = { region ->
                     selectedRegion = region
-                    val combined = combineCompanyAddress(poBoxText, region)
+                    val combined = combinePoBoxDigitsAddress(
+                        digitsOrRaw = poBoxText,
+                        region = region,
+                        isSwahili = isSwahili
+                    )
                     lastSyncedAddress = combined
                     viewModel.updateJobInfo { it.copy(companyAddress = combined) }
                 },
@@ -1004,9 +896,23 @@ private fun StepJobSection(
                             errorMessage = state.formErrors["previousCompany"],
                             testTag = "input_previous_company"
                         )
-                        ExperienceYearsSlider(
-                            years = state.jobInfo.experienceYears,
-                            onYearsChange = { yrs -> viewModel.updateJobInfo { it.copy(experienceYears = yrs) } }
+                        ExperienceDurationDropdowns(
+                            amount = state.jobInfo.experienceYears,
+                            unit = state.jobInfo.experienceUnit,
+                            isSwahili = isSwahili,
+                            onUnitChange = { newUnit ->
+                                viewModel.updateJobInfo {
+                                    it.copy(
+                                        experienceUnit = newUnit,
+                                        experienceYears = newUnit.clamp(it.experienceYears)
+                                    )
+                                }
+                            },
+                            onAmountChange = { amt ->
+                                viewModel.updateJobInfo {
+                                    it.copy(experienceYears = it.experienceUnit.clamp(amt))
+                                }
+                            }
                         )
                     }
                     ExperienceMatchType.RELATED -> {
@@ -1028,9 +934,23 @@ private fun StepJobSection(
                             errorMessage = state.formErrors["previousCompany"],
                             testTag = "input_previous_company"
                         )
-                        ExperienceYearsSlider(
-                            years = state.jobInfo.experienceYears,
-                            onYearsChange = { yrs -> viewModel.updateJobInfo { it.copy(experienceYears = yrs) } }
+                        ExperienceDurationDropdowns(
+                            amount = state.jobInfo.experienceYears,
+                            unit = state.jobInfo.experienceUnit,
+                            isSwahili = isSwahili,
+                            onUnitChange = { newUnit ->
+                                viewModel.updateJobInfo {
+                                    it.copy(
+                                        experienceUnit = newUnit,
+                                        experienceYears = newUnit.clamp(it.experienceYears)
+                                    )
+                                }
+                            },
+                            onAmountChange = { amt ->
+                                viewModel.updateJobInfo {
+                                    it.copy(experienceYears = it.experienceUnit.clamp(amt))
+                                }
+                            }
                         )
                     }
                     ExperienceMatchType.NO -> {
@@ -1185,44 +1105,6 @@ private fun StepJobSection(
                 nextTag = "btn_next_step_2"
             )
         }
-    }
-}
-
-@Composable
-private fun ExperienceYearsSlider(
-    years: Int,
-    onYearsChange: (Int) -> Unit
-) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Years of Experience / Miaka ya Uzoefu",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.5.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "$years Yr${if (years == 1) "" else "s"}",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-            )
-        }
-        Slider(
-            value = years.coerceIn(1, 20).toFloat(),
-            onValueChange = { v -> onYearsChange(v.toInt().coerceAtLeast(1)) },
-            valueRange = 1f..20f,
-            steps = 18,
-            modifier = Modifier.testTag("slider_job_experience_years")
-        )
     }
 }
 
