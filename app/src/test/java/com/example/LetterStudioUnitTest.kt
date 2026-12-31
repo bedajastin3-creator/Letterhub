@@ -1089,4 +1089,89 @@ class LetterStudioUnitTest {
             com.example.data.local.JobDraftStore.parseTargetLanguage("SWAHILI")
         )
     }
+
+    @Test
+    fun `pdf merge helpers enforce Barua Vyeti CV default order upsert reorder and naming`() {
+        val letter = com.example.model.MergeDocumentItem(
+            id = "l1",
+            role = com.example.model.MergeDocumentRole.LETTER,
+            uriString = "content://letter1",
+            displayName = "Barua_Accountant.pdf",
+            mimeType = "application/pdf",
+            pageCount = 1,
+            sizeBytes = 120_000L,
+            isPdf = true
+        )
+        val newLetter = letter.copy(id = "l2", displayName = "Barua_Mhasibu.pdf")
+        val cert1 = com.example.model.MergeDocumentItem(
+            id = "c1",
+            role = com.example.model.MergeDocumentRole.CERTIFICATE,
+            uriString = "content://cert1",
+            displayName = "Degree.pdf",
+            mimeType = "application/pdf",
+            pageCount = 1,
+            sizeBytes = 2_600_000L,
+            isPdf = true
+        )
+        val cert2 = cert1.copy(id = "c2", displayName = "NIDA.jpg", mimeType = "image/jpeg", isPdf = false)
+        val cv = com.example.model.MergeDocumentItem(
+            id = "v1",
+            role = com.example.model.MergeDocumentRole.CV,
+            uriString = "content://cv1",
+            displayName = "My_CV.pdf",
+            mimeType = "application/pdf",
+            pageCount = 2,
+            sizeBytes = 500L,
+            isPdf = true
+        )
+
+        val sorted = com.example.model.sortMergeDocumentsByDefaultOrder(listOf(cv, cert1, letter, cert2))
+        assertEquals(listOf("l1", "c1", "c2", "v1"), sorted.map { it.id })
+
+        // Replacing LETTER keeps certificates & CV and preserves Barua -> Vyeti -> CV
+        val replacedLetter = com.example.model.upsertMergeDocuments(
+            existing = sorted,
+            newItems = listOf(newLetter),
+            role = com.example.model.MergeDocumentRole.LETTER
+        )
+        assertEquals(listOf("l2", "c1", "c2", "v1"), replacedLetter.map { it.id })
+
+        // Appending CERTIFICATE preserves existing certificates and keeps CV last
+        val cert3 = cert1.copy(id = "c3", displayName = "Transcript.pdf")
+        val addedCert = com.example.model.upsertMergeDocuments(
+            existing = replacedLetter,
+            newItems = listOf(cert3),
+            role = com.example.model.MergeDocumentRole.CERTIFICATE
+        )
+        assertEquals(listOf("l2", "c1", "c2", "c3", "v1"), addedCert.map { it.id })
+
+        // Replacing CV replaces only the CV slot
+        val cv2 = cv.copy(id = "v2", displayName = "Updated_CV.pdf")
+        val replacedCv = com.example.model.upsertMergeDocuments(
+            existing = addedCert,
+            newItems = listOf(cv2),
+            role = com.example.model.MergeDocumentRole.CV
+        )
+        assertEquals(listOf("l2", "c1", "c2", "c3", "v2"), replacedCv.map { it.id })
+
+        // Reorder safely moves items without mutating source
+        val reordered = com.example.model.reorderMergeItem(sorted, fromIndex = 3, toIndex = 1)
+        assertEquals(listOf("l1", "v1", "c1", "c2"), reordered.map { it.id })
+        assertEquals(listOf("l1", "c1", "c2", "v1"), sorted.map { it.id })
+        // Out-of-bounds is a no-op
+        assertEquals(sorted, com.example.model.reorderMergeItem(sorted, fromIndex = -1, toIndex = 2))
+        assertEquals(sorted, com.example.model.reorderMergeItem(sorted, fromIndex = 0, toIndex = 10))
+
+        // File size formatting
+        assertEquals("", com.example.model.formatMergeFileSize(0L))
+        assertEquals("1 KB", com.example.model.formatMergeFileSize(500L))
+        assertEquals("117 KB", com.example.model.formatMergeFileSize(120_000L))
+        assertEquals("2.5 MB", com.example.model.formatMergeFileSize(2_600_000L))
+
+        // Merged filename sanitization
+        val mergedName = com.example.model.buildMergedDocumentFilename("Barua Accountant! 2026.pdf")
+        assertTrue(mergedName.startsWith("Barua_Accountant_2026_Merged_"))
+        assertTrue(mergedName.endsWith(".pdf"))
+        assertTrue(com.example.model.buildMergedDocumentFilename("").startsWith("Barua_Vyeti_CV_Merged_"))
+    }
 }

@@ -28,7 +28,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
@@ -87,6 +88,7 @@ fun StudioWorkspaceScreen(
     viewModel: LetterStudioViewModel,
     isDownloadingPdf: Boolean,
     onDownloadPdfClick: (letterText: String) -> Unit,
+    onOpenMergeClick: (letterText: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var confirmNewDraft by remember { mutableStateOf(false) }
@@ -136,7 +138,9 @@ fun StudioWorkspaceScreen(
         ) {
             PreviewNoticeBanner()
 
-            RegionalIntelligenceBanner(pkg = pkg)
+            MergeDocumentsActionBanner(
+                onClick = { onOpenMergeClick(activeText) }
+            )
 
             Column(
                 modifier = Modifier
@@ -279,33 +283,58 @@ private fun PreviewNoticeBanner() {
 }
 
 @Composable
-private fun RegionalIntelligenceBanner(pkg: GeneratedLetterPackage) {
+private fun MergeDocumentsActionBanner(
+    onClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0F6466),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .heightIn(min = 54.dp)
+                .testTag("btn_preview_merge_docs")
         ) {
-            Icon(
-                imageVector = Icons.Filled.Language,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${pkg.targetCountry.flag} ${pkg.targetCountry.displayName} • ${pkg.regionalStandard.label}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MergeType,
+                    contentDescription = "Unganisha Barua na Vyeti",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
                 )
-                Text(
-                    text = "${pkg.jobInfo.jobTitle} at ${pkg.jobInfo.companyName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Unganisha Barua na Vyeti",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
+                        ),
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Ongeza Vyeti & CV yako kuwa document moja ya PDF",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

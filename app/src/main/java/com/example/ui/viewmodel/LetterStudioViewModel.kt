@@ -28,21 +28,30 @@ import com.example.model.PersonalInfo
 import com.example.model.ProfessionalInfo
 import com.example.model.SignatureMode
 import com.example.data.local.PasswordHasher
+import com.example.export.PdfLetterExporter
+import com.example.export.PdfMergeEngine
 import com.example.model.LETTER_COST_TSH
+import com.example.model.MergeDocumentItem
+import com.example.model.MergeDocumentRole
+import com.example.model.MergeProgressState
 import com.example.model.PaymentRequest
 import com.example.model.TargetCountry
 import com.example.model.TargetLanguage
 import com.example.model.UserAccount
 import com.example.model.WalletTransaction
 import com.example.model.currentLocalDayKey
+import com.example.model.reorderMergeItem
 import com.example.model.resolveEffectiveFreeLetterDate
+import com.example.model.upsertMergeDocuments
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -105,7 +114,13 @@ data class LetterStudioUiState(
     val isAdminActionBusy: Boolean = false,
     val showLetterFeeDialog: Boolean = false,
     val rememberedMobile: String = "",
-    val deviceFreeLetterDate: String = ""
+    val deviceFreeLetterDate: String = "",
+    val isInPdfMerge: Boolean = false,
+    val mergeDocuments: List<MergeDocumentItem> = emptyList(),
+    val mergeProgress: MergeProgressState = MergeProgressState(),
+    val mergedResultName: String? = null,
+    val mergedResultUri: String? = null,
+    val mergedResultPageCount: Int = 0
 )
 
 class LetterStudioViewModel @JvmOverloads constructor(
@@ -1717,6 +1732,180 @@ class LetterStudioViewModel @JvmOverloads constructor(
 
     fun clearSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun openPdfMergeTool(
+        preAttachLetter: GeneratedLetterPackage? = null,
+        overrideLetterText: String? = null
+    ) {
+        _uiState.update {
+            it.copy(
+                isInPdfMerge = true,
+                showArchiveSheet = false,
+                isInAdminPanel = false,
+                mergedResultName = null,
+                mergedResultUri = null,
+                mergedResultPageCount = 0
+            )
+        }
+        if (preAttachLetter != null) {
+            val snapshot = _uiState.value
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    PdfMergeEngine.exportLetterPackageToTempPdf(
+                        context = getApplication(),
+                        pkg = preAttachLetter,
+                        personalInfo = snapshot.personalInfo.takeIf { it.fullName.isNotBlank() } ?: preAttachLetter.personalInfo,
+                        professionalInfo = snapshot.professionalInfo,
+                        layoutConfig = snapshot.layoutConfig,
+                        overrideLetterText = overrideLetterText
+                    )
+                }
+                result.onSuccess { letterItem ->
+                    _uiState.update { state ->
+                        state.copy(
+                            mergeDocuments = upsertMergeDocuments(
+                                existing = state.mergeDocuments,
+                                newItems = listOf(letterItem),
+                                role = MergeDocumentRole.LETTER
+                            ),
+                            snackbarMessage = "Barua imewekwa kwenye Hatua 1. Ongeza Vyeti & CV!"
+                        )
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to auto-attach letter PDF for merge", err)
+                    _uiState.update {
+                        it.copy(snackbarMessage = "Unaweza ku-upload barua yako moja kwa moja kwenye Hatua 1.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun closePdfMergeTool() {
+        _uiState.update { it.copy(isInPdfMerge = false) }
+    }
+
+    fun addMergeDocument(uri: Uri, role: MergeDocumentRole) {
+        addMergeDocuments(listOf(uri), role)
+    }
+
+    fun addMergeDocuments(uris: List<Uri>, role: MergeDocumentRole) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val inspected = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    PdfMergeEngine.inspectDocument(
+                        context = getApplication(),
+                        uri = uri,
+                        role = role
+                    ).getOrNull()
+                }
+            }
+            if (inspected.isEmpty()) {
+                _uiState.update {
+                    it.copy(snackbarMessage = "Imeshindikana kusoma faili ulilochagua. Tumia PDF au picha (JPG/PNG).")
+                }
+                return@launch
+            }
+            val skippedCount = uris.size - inspected.size
+            _uiState.update { state ->
+                val msg = buildString {
+                    append(
+                        when (role) {
+                            MergeDocumentRole.LETTER -> "Barua imeongezwa"
+                            MergeDocumentRole.CERTIFICATE ->
+                                if (inspected.size == 1) "Cheti kimeongezwa" else "Vyeti ${inspected.size} vimeongezwa"
+                            MergeDocumentRole.CV -> "CV imeongezwa"
+                        }
+                    )
+                    if (skippedCount > 0) append(" ($skippedCount hazikusomeka)")
+                }
+                state.copy(
+                    mergeDocuments = upsertMergeDocuments(state.mergeDocuments, inspected, role),
+                    mergedResultName = null,
+                    mergedResultUri = null,
+                    mergedResultPageCount = 0,
+                    snackbarMessage = msg
+                )
+            }
+        }
+    }
+
+    fun removeMergeDocument(id: String) {
+        _uiState.update { state ->
+            state.copy(
+                mergeDocuments = state.mergeDocuments.filterNot { it.id == id },
+                mergedResultName = null,
+                mergedResultUri = null,
+                mergedResultPageCount = 0
+            )
+        }
+    }
+
+    fun moveMergeDocument(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            state.copy(
+                mergeDocuments = reorderMergeItem(state.mergeDocuments, fromIndex, toIndex),
+                mergedResultName = null,
+                mergedResultUri = null,
+                mergedResultPageCount = 0
+            )
+        }
+    }
+
+    fun mergeAndDownloadDocuments(
+        onSaved: (PdfLetterExporter.SavedPdfResult) -> Unit = {}
+    ) {
+        val docs = _uiState.value.mergeDocuments
+        if (docs.size < 2) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Ongeza angalau nyaraka 2 ili kuunganisha kuwa PDF moja.")
+            }
+            return
+        }
+        val totalPages = docs.sumOf { it.pageCount.coerceAtLeast(1) }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    mergeProgress = MergeProgressState(
+                        isMerging = true,
+                        totalDocuments = docs.size,
+                        totalPages = totalPages,
+                        stageText = "Inaandaa nyaraka zako..."
+                    )
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                PdfMergeEngine.mergeToDownloads(
+                    context = getApplication(),
+                    items = docs,
+                    onProgress = { prog ->
+                        _uiState.update { it.copy(mergeProgress = prog) }
+                    }
+                )
+            }
+            result.onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        mergeProgress = MergeProgressState(isMerging = false),
+                        mergedResultName = saved.fileName,
+                        mergedResultUri = saved.uri.toString(),
+                        mergedResultPageCount = totalPages,
+                        snackbarMessage = "Document moja imepakuliwa (Downloads): ${saved.fileName}"
+                    )
+                }
+                onSaved(saved)
+            }.onFailure { err ->
+                Log.e(TAG, "PDF merge failed", err)
+                _uiState.update {
+                    it.copy(
+                        mergeProgress = MergeProgressState(isMerging = false),
+                        snackbarMessage = err.localizedMessage ?: "Imeshindikana kuunganisha document."
+                    )
+                }
+            }
+        }
     }
 
     private fun saveCurrentEditsToDatabase() {

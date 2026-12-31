@@ -622,7 +622,7 @@ object PdfLetterExporter {
         return total
     }
 
-    private fun buildPdfBytes(
+    internal fun buildPdfBytes(
         context: Context,
         personalInfo: PersonalInfo,
         professionalInfo: ProfessionalInfo,

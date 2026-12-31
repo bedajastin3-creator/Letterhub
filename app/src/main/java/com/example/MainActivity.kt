@@ -30,12 +30,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import android.content.ClipData
+import android.content.Intent
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,11 +76,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.export.PdfLetterExporter
 import com.example.export.SignatureStorage
 import com.example.model.PaymentRequestStatus
+import com.example.ui.components.PdfMergeAnimationOverlay
 import com.example.ui.components.ThinkingWritingLoaderOverlay
 import com.example.ui.screens.AccountDashboardScreen
 import com.example.ui.screens.AdminPaymentsScreen
 import com.example.ui.screens.AdminRevenueScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.PdfMergeScreen
 import com.example.ui.screens.SavedLettersScreen
 import com.example.ui.screens.StudioWorkspaceScreen
 import com.example.ui.screens.WizardScreen
@@ -114,6 +122,7 @@ fun LetterHubAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var isDownloadingPdf by remember { mutableStateOf(false) }
+    var topMenuExpanded by remember { mutableStateOf(false) }
 
     val signaturePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -154,9 +163,11 @@ fun LetterHubAppRoot(
     }
 
     BackHandler(
-        enabled = isAuthenticated && (state.showArchiveSheet || isShowingAdminPanel || state.isInLetterWorkspace)
+        enabled = isAuthenticated && (state.isInPdfMerge || state.showArchiveSheet || isShowingAdminPanel || state.isInLetterWorkspace)
     ) {
         when {
+            state.mergeProgress.isMerging -> { /* keep overlay intact until finished */ }
+            state.isInPdfMerge -> viewModel.closePdfMergeTool()
             state.showArchiveSheet -> viewModel.setArchiveSheetVisible(false)
             isShowingAdminPanel && state.activeAdminTab == AdminTab.REVENUE -> viewModel.selectAdminTab(AdminTab.APPROVALS)
             isShowingAdminPanel -> viewModel.closeAdminPanel()
@@ -181,7 +192,17 @@ fun LetterHubAppRoot(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             navigationIcon = {
-                                if (state.showArchiveSheet) {
+                                if (state.isInPdfMerge) {
+                                    IconButton(
+                                        onClick = { viewModel.closePdfMergeTool() },
+                                        modifier = Modifier.testTag("nav_back_from_merge")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back"
+                                        )
+                                    }
+                                } else if (state.showArchiveSheet) {
                                     IconButton(
                                         onClick = { viewModel.setArchiveSheetVisible(false) },
                                         modifier = Modifier.testTag("nav_back_from_archive")
@@ -253,6 +274,7 @@ fun LetterHubAppRoot(
                                 Column {
                                     Text(
                                         text = when {
+                                            state.isInPdfMerge -> "Unganisha Documents"
                                             state.showArchiveSheet -> stringResource(R.string.saved_letters)
                                             isShowingAdminPanel && state.activeAdminTab == AdminTab.REVENUE ->
                                                 stringResource(R.string.admin_revenue_title)
@@ -263,6 +285,7 @@ fun LetterHubAppRoot(
                                     )
                                     Text(
                                         text = when {
+                                            state.isInPdfMerge -> "Barua, Vyeti & CV → PDF moja"
                                             state.showArchiveSheet -> "${savedLetters.size} letter(s) • Newest first"
                                             isShowingAdminPanel -> stringResource(R.string.admin_panel_subtitle)
                                             state.isInLetterWorkspace -> stringResource(R.string.brand_subtitle)
@@ -274,8 +297,8 @@ fun LetterHubAppRoot(
                                 }
                             },
                             actions = {
-                                if (state.showArchiveSheet) {
-                                    // Keep top bar clean on full-page Saved Letters
+                                if (state.isInPdfMerge || state.showArchiveSheet) {
+                                    // Keep top bar clean on full-page PDF Merge / Saved Letters
                                 } else if (isShowingAdminPanel) {
                                     IconButton(
                                         onClick = { viewModel.logoutAccount() },
@@ -289,30 +312,84 @@ fun LetterHubAppRoot(
                                         )
                                     }
                                 } else if (state.isInLetterWorkspace) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.setArchiveSheetVisible(true) },
-                                        modifier = Modifier
-                                            .padding(end = 12.dp)
-                                            .testTag("btn_open_archive")
-                                    ) {
-                                        BadgedBox(
-                                            badge = {
-                                                if (savedLetters.isNotEmpty()) {
-                                                    Badge { Text("${savedLetters.size}") }
-                                                }
-                                            }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.setArchiveSheetVisible(true) },
+                                            modifier = Modifier.testTag("btn_open_archive")
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.History,
-                                                contentDescription = "Saved Letters",
-                                                modifier = Modifier.size(18.dp)
+                                            BadgedBox(
+                                                badge = {
+                                                    if (savedLetters.isNotEmpty()) {
+                                                        Badge { Text("${savedLetters.size}") }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.History,
+                                                    contentDescription = "Saved Letters",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.saved_letters),
+                                                style = MaterialTheme.typography.labelMedium
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.saved_letters),
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
+                                        Box {
+                                            IconButton(
+                                                onClick = { topMenuExpanded = true },
+                                                modifier = Modifier
+                                                    .padding(end = 4.dp)
+                                                    .testTag("btn_top_more_menu")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreVert,
+                                                    contentDescription = "Menu zaidi"
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = topMenuExpanded,
+                                                onDismissRequest = { topMenuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = if (savedLetters.isNotEmpty()) {
+                                                                "Saved Letters (${savedLetters.size})"
+                                                            } else {
+                                                                "Saved Letters"
+                                                            },
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Filled.History, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        topMenuExpanded = false
+                                                        viewModel.setArchiveSheetVisible(true)
+                                                    },
+                                                    modifier = Modifier.testTag("menu_saved_letters")
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Unganisha documents",
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Filled.MergeType, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        topMenuExpanded = false
+                                                        viewModel.openPdfMergeTool()
+                                                    },
+                                                    modifier = Modifier.testTag("menu_merge_documents")
+                                                )
+                                            }
+                                        }
                                     }
                                 } else {
                                     if (signedInAccount.isAdmin) {
@@ -348,6 +425,58 @@ fun LetterHubAppRoot(
                                             Icon(
                                                 imageVector = Icons.Filled.History,
                                                 contentDescription = "Saved Letters"
+                                            )
+                                        }
+                                    }
+                                    Box {
+                                        IconButton(
+                                            onClick = { topMenuExpanded = true },
+                                            modifier = Modifier.testTag("btn_top_more_menu")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MoreVert,
+                                                contentDescription = "Menu zaidi"
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = topMenuExpanded,
+                                            onDismissRequest = { topMenuExpanded = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = if (savedLetters.isNotEmpty()) {
+                                                            "Saved Letters (${savedLetters.size})"
+                                                        } else {
+                                                            "Saved Letters"
+                                                        },
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Filled.History, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    topMenuExpanded = false
+                                                    viewModel.setArchiveSheetVisible(true)
+                                                },
+                                                modifier = Modifier.testTag("menu_saved_letters")
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Unganisha documents",
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Filled.MergeType, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    topMenuExpanded = false
+                                                    viewModel.openPdfMergeTool()
+                                                },
+                                                modifier = Modifier.testTag("menu_merge_documents")
                                             )
                                         }
                                     }
@@ -449,6 +578,55 @@ fun LetterHubAppRoot(
                     )
                 }
 
+                state.isInPdfMerge -> {
+                    PdfMergeScreen(
+                        documents = state.mergeDocuments,
+                        mergeProgress = state.mergeProgress,
+                        mergedResultName = state.mergedResultName,
+                        mergedResultUri = state.mergedResultUri,
+                        mergedResultPageCount = state.mergedResultPageCount,
+                        onAddDocument = { uri, role -> viewModel.addMergeDocument(uri, role) },
+                        onAddDocuments = { uris, role -> viewModel.addMergeDocuments(uris, role) },
+                        onRemoveDocument = { id -> viewModel.removeMergeDocument(id) },
+                        onReorderDocument = { from, to -> viewModel.moveMergeDocument(from, to) },
+                        onMergeClick = {
+                            viewModel.mergeAndDownloadDocuments { saved ->
+                                val opened = PdfLetterExporter.openPdfDocument(
+                                    context = context,
+                                    uri = saved.uri,
+                                    title = saved.fileName
+                                )
+                                if (!opened) {
+                                    viewModel.showMessage("PDF imepakuliwa (${saved.fileName}). Hakuna programu ya kufungua PDF.")
+                                }
+                            }
+                        },
+                        onOpenMergedPdf = { uri, name ->
+                            val opened = PdfLetterExporter.openPdfDocument(context, uri, name)
+                            if (!opened) {
+                                viewModel.showMessage("Hakuna programu ya kufungua PDF kwenye simu hii.")
+                            }
+                        },
+                        onShareMergedPdf = { uri, name ->
+                            runCatching {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/pdf"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, name)
+                                    clipData = ClipData.newRawUri(name, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+                            }.onFailure {
+                                viewModel.showMessage("Imeshindikana kushare PDF.")
+                            }
+                        },
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
+                }
+
                 state.showArchiveSheet -> {
                     SavedLettersScreen(
                         letters = savedLetters,
@@ -456,6 +634,9 @@ fun LetterHubAppRoot(
                         onSearchChange = { viewModel.updateArchiveSearch(it) },
                         onSelectLetter = { viewModel.restoreSavedPackage(it) },
                         onDeleteLetter = { viewModel.deleteSavedPackage(it) },
+                        onMergeLetterClick = { letter ->
+                            viewModel.openPdfMergeTool(preAttachLetter = letter)
+                        },
                         onCreateNewClick = {
                             viewModel.setArchiveSheetVisible(false)
                             viewModel.openLetterWorkspace()
@@ -589,6 +770,12 @@ fun LetterHubAppRoot(
                                     }
                                 }
                             },
+                            onOpenMergeClick = { activeText ->
+                                viewModel.openPdfMergeTool(
+                                    preAttachLetter = currentPkg,
+                                    overrideLetterText = activeText
+                                )
+                            },
                             modifier = Modifier
                                 .padding(innerPadding)
                                 .consumeWindowInsets(innerPadding)
@@ -619,6 +806,9 @@ fun LetterHubAppRoot(
 
         if (state.isGenerating && isAuthenticated) {
             ThinkingWritingLoaderOverlay(stageText = state.generationStage)
+        }
+        if (state.mergeProgress.isMerging && isAuthenticated) {
+            PdfMergeAnimationOverlay(progress = state.mergeProgress)
         }
     }
 }

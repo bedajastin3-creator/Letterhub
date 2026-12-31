@@ -25,12 +25,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +73,7 @@ fun SavedLettersScreen(
     onSelectLetter: (GeneratedLetterPackage) -> Unit,
     onDeleteLetter: (String) -> Unit,
     onCreateNewClick: () -> Unit,
+    onMergeLetterClick: (GeneratedLetterPackage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var pendingDelete by remember { mutableStateOf<GeneratedLetterPackage?>(null) }
@@ -243,6 +246,7 @@ fun SavedLettersScreen(
                             item = item,
                             dateText = dateText,
                             onClick = { onSelectLetter(item) },
+                            onMergeClick = { onMergeLetterClick(item) },
                             onDeleteClick = { pendingDelete = item }
                         )
                     }
@@ -295,6 +299,7 @@ private fun SavedLetterCard(
     item: GeneratedLetterPackage,
     dateText: String,
     onClick: () -> Unit,
+    onMergeClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Surface(
@@ -358,24 +363,55 @@ private fun SavedLetterCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Tap to open or download PDF",
+                    text = "Tap to open",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = RoyalBlue
                 )
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.testTag("delete_letter_${item.id}")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete saved letter",
-                        tint = MaterialTheme.colorScheme.error
-                    )
+                    OutlinedButton(
+                        onClick = onMergeClick,
+                        border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFF0F6466).copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("merge_letter_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MergeType,
+                            contentDescription = "Unganisha na Vyeti",
+                            tint = androidx.compose.ui.graphics.Color(0xFF0F6466),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = "Unganisha na Vyeti",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
+                            ),
+                            color = androidx.compose.ui.graphics.Color(0xFF0F6466),
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.testTag("delete_letter_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Delete saved letter",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
