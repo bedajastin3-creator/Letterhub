@@ -72,22 +72,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Build Signed Release APK & AAB (when release secrets are set)
+      - name: Build Signed Release APK & AAB (uses your 3 secrets)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            ./gradlew :app:assembleRelease :app:bundleRelease
-            mkdir -p artifacts/release
-            cp app/build/outputs/apk/release/*.apk artifacts/release/LetterHub-release.apk
-            cp app/build/outputs/bundle/release/*.aab artifacts/release/LetterHub-release.aab
-            echo "RELEASE_BUILT=true" >> "$GITHUB_ENV"
-          else
-            echo "Release signing secrets not configured; skipping release APK/AAB."
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            [ -z "$STORE_PASSWORD" ] && echo "::warning::Missing secret: ANDROID_KEYSTORE_PASSWORD"
+            [ -z "$KEY_PASSWORD" ] && echo "::warning::Missing secret: ANDROID_KEY_PASSWORD"
+            echo "Move your 3 secrets to Repository secrets (Settings -> Secrets and variables -> Actions -> Repository secrets), or tell me your Environment name."
+            exit 0
           fi
+
+          if [ -n "$KEY_ALIAS_SECRET" ] && [ "$KEY_ALIAS_SECRET" != "upload" ]; then
+            echo "::warning::ANDROID_KEY_ALIAS is set to a value other than 'upload'. The app signing config uses alias 'upload', so my-upload-key.jks will be created with alias 'upload'."
+          fi
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "Using saved upload keystore from secret."
+          else
+            echo "Generating my-upload-key.jks (alias: upload) using your saved passwords..."
+            keytool -genkeypair -noprompt \
+              -keystore my-upload-key.jks \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=letter/CV Maker, O=LetterCVMaker, C=TZ"
+            echo "GENERATED_KEYSTORE=true" >> "$GITHUB_ENV"
+          fi
+
+          ./gradlew :app:assembleRelease :app:bundleRelease
+          mkdir -p artifacts/release
+          cp app/build/outputs/apk/release/*.apk artifacts/release/LetterHub-release.apk
+          cp app/build/outputs/bundle/release/*.aab artifacts/release/LetterHub-release.aab
+          echo "RELEASE_BUILT=true" >> "$GITHUB_ENV"
 
       - name: Upload Release APK & AAB
         if: env.RELEASE_BUILT == 'true'
@@ -99,6 +123,15 @@ jobs:
             artifacts/release/LetterHub-release.aab
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload newly generated keystore (save this for future updates!)
+        if: env.GENERATED_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LetterHub-upload-keystore-SAVE-THIS
+          path: my-upload-key.jks
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
