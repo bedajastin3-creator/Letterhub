@@ -75,8 +75,8 @@ import com.example.model.TargetLanguage
 import com.example.model.suggestSwahiliJobTitle
 import com.example.ui.components.CountryGridSelector
 import com.example.ui.components.HeroStudioBanner
+import com.example.ui.components.JobImageImportSection
 import com.example.ui.components.LabeledTextField
-import com.example.ui.components.LanguageSelectorRow
 import com.example.ui.components.RecruitmentCoachCard
 import com.example.ui.components.SearchableTanzaniaRegionField
 import com.example.ui.components.SignatureSectionCard
@@ -108,6 +108,7 @@ fun WizardScreen(
     state: LetterStudioUiState,
     viewModel: LetterStudioViewModel,
     onPickSignatureImage: () -> Unit,
+    onPickJobImage: (append: Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -161,7 +162,8 @@ fun WizardScreen(
                     )
                     2 -> StepJobSection(
                         state = state,
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        onPickJobImage = onPickJobImage
                     )
                     else -> StepMarketSection(
                         state = state,
@@ -530,7 +532,8 @@ private fun StepBackgroundSection(
 @Composable
 private fun StepJobSection(
     state: LetterStudioUiState,
-    viewModel: LetterStudioViewModel
+    viewModel: LetterStudioViewModel,
+    onPickJobImage: (append: Boolean) -> Unit
 ) {
     // Keep P.O. Box and Tanzania Region fields synchronized with jobInfo.companyAddress
     var poBoxText by remember { mutableStateOf("") }
@@ -669,6 +672,17 @@ private fun StepJobSection(
                 )
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        JobImageImportSection(
+            isExtracting = state.isImportingImage,
+            previewBitmap = state.importedImagePreview,
+            extractedWordCount = state.importedImageWordCount,
+            extractedLineCount = state.importedImageLineCount,
+            errorMessage = state.imageImportError,
+            onPickImageReplace = { onPickJobImage(false) },
+            onPickImageAppend = { onPickJobImage(true) },
+            onClearPreview = { viewModel.clearImportedImage() }
+        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1039,6 +1053,111 @@ private fun StepJobSection(
 
             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
 
+            // Education visibility toggle: Ndio / Hapana (smart default based on Background)
+            val includeEducationSelected = com.example.model.resolveIncludeEducation(
+                jobInfo = state.jobInfo,
+                info = state.professionalInfo
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Ungependa tuonyeshe kiwango chako cha elimu na ulipo somea kwenye hii Barua?",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.5.sp,
+                            lineHeight = 21.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val helperNote = when {
+                        state.professionalInfo.highestEducation.isBlank() &&
+                            state.professionalInfo.university.isBlank() &&
+                            state.professionalInfo.fieldOfStudy.isBlank() ->
+                            "Hujaweka elimu kwenye Background — chaguo la msingi ni Hapana."
+                        !com.example.model.shouldIncludeEducationByDefault(state.professionalInfo) ->
+                            "Kwa ${state.professionalInfo.highestEducation.ifBlank { "kiwango hiki" }}, chaguo la msingi ni Hapana (unaweza kuchagua Ndio kama unataka)."
+                        else ->
+                            "Imewekwa Ndio kwa sababu umeweka elimu ya kitaaluma (${state.professionalInfo.highestEducation.ifBlank { state.professionalInfo.fieldOfStudy }})."
+                    }
+                    Text(
+                        text = helperNote,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 17.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                val educationChoices = listOf(
+                    true to "Ndio",
+                    false to "Hapana"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    educationChoices.forEach { (value, label) ->
+                        val selected = includeEducationSelected == value
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = BorderStroke(
+                                width = 1.5.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.updateJobInfo { it.copy(includeEducationInLetter = value) }
+                                }
+                                .testTag(if (value) "edu_choice_YES" else "edu_choice_NO")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp
+                                    ),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledTextField(
                     value = state.jobInfo.jobDescription,
@@ -1062,7 +1181,7 @@ private fun StepJobSection(
             WizardBackNextRow(
                 onBack = { viewModel.previousStep() },
                 onNext = { viewModel.nextStep() },
-                nextLabel = "Next: Market & Language",
+                nextLabel = "Next: Country Market",
                 nextTag = "btn_next_step_2"
             )
         }
@@ -1123,21 +1242,6 @@ private fun StepMarketSection(
         )
 
         RecruitmentCoachCard(country = state.targetCountry)
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Application Letter Language",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            LanguageSelectorRow(
-                selectedLanguage = state.targetLanguage,
-                onSelectLanguage = { viewModel.selectTargetLanguage(it) }
-            )
-        }
 
         if (!state.generationError.isNullOrBlank()) {
             Text(

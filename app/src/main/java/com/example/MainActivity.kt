@@ -70,11 +70,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.export.PdfLetterExporter
 import com.example.export.SignatureStorage
 import com.example.model.PaymentRequestStatus
-import com.example.ui.components.SavedLettersSheet
+import com.example.ui.components.ThinkingWritingLoaderOverlay
 import com.example.ui.screens.AccountDashboardScreen
 import com.example.ui.screens.AdminPaymentsScreen
 import com.example.ui.screens.AdminRevenueScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.SavedLettersScreen
 import com.example.ui.screens.StudioWorkspaceScreen
 import com.example.ui.screens.WizardScreen
 import com.example.ui.theme.LetterHubTheme
@@ -128,6 +129,15 @@ fun LetterHubAppRoot(
         }
     }
 
+    var pendingJobImageAppend by remember { mutableStateOf(false) }
+    val jobImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importJobTextFromImage(uri, append = pendingJobImageAppend)
+        }
+    }
+
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (!msg.isNullOrBlank()) {
@@ -171,7 +181,17 @@ fun LetterHubAppRoot(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             navigationIcon = {
-                                if (isShowingAdminPanel) {
+                                if (state.showArchiveSheet) {
+                                    IconButton(
+                                        onClick = { viewModel.setArchiveSheetVisible(false) },
+                                        modifier = Modifier.testTag("nav_back_from_archive")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back"
+                                        )
+                                    }
+                                } else if (isShowingAdminPanel) {
                                     IconButton(
                                         onClick = {
                                             if (state.activeAdminTab == AdminTab.REVENUE) {
@@ -233,6 +253,7 @@ fun LetterHubAppRoot(
                                 Column {
                                     Text(
                                         text = when {
+                                            state.showArchiveSheet -> stringResource(R.string.saved_letters)
                                             isShowingAdminPanel && state.activeAdminTab == AdminTab.REVENUE ->
                                                 stringResource(R.string.admin_revenue_title)
                                             isShowingAdminPanel -> stringResource(R.string.admin_panel_title)
@@ -242,6 +263,7 @@ fun LetterHubAppRoot(
                                     )
                                     Text(
                                         text = when {
+                                            state.showArchiveSheet -> "${savedLetters.size} letter(s) • Newest first"
                                             isShowingAdminPanel -> stringResource(R.string.admin_panel_subtitle)
                                             state.isInLetterWorkspace -> stringResource(R.string.brand_subtitle)
                                             else -> "Account Dashboard"
@@ -252,7 +274,9 @@ fun LetterHubAppRoot(
                                 }
                             },
                             actions = {
-                                if (isShowingAdminPanel) {
+                                if (state.showArchiveSheet) {
+                                    // Keep top bar clean on full-page Saved Letters
+                                } else if (isShowingAdminPanel) {
                                     IconButton(
                                         onClick = { viewModel.logoutAccount() },
                                         modifier = Modifier
@@ -425,6 +449,23 @@ fun LetterHubAppRoot(
                     )
                 }
 
+                state.showArchiveSheet -> {
+                    SavedLettersScreen(
+                        letters = savedLetters,
+                        searchQuery = state.archiveSearchQuery,
+                        onSearchChange = { viewModel.updateArchiveSearch(it) },
+                        onSelectLetter = { viewModel.restoreSavedPackage(it) },
+                        onDeleteLetter = { viewModel.deleteSavedPackage(it) },
+                        onCreateNewClick = {
+                            viewModel.setArchiveSheetVisible(false)
+                            viewModel.openLetterWorkspace()
+                        },
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
+                }
+
                 state.isInAdminPanel && signedInAccount.isAdmin -> {
                     if (state.activeAdminTab == AdminTab.REVENUE) {
                         AdminRevenueScreen(
@@ -551,6 +592,12 @@ fun LetterHubAppRoot(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
+                            onPickJobImage = { append ->
+                                pendingJobImageAppend = append
+                                jobImagePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
                             modifier = Modifier
                                 .padding(innerPadding)
                                 .consumeWindowInsets(innerPadding)
@@ -560,60 +607,8 @@ fun LetterHubAppRoot(
             }
         }
 
-        if (state.showArchiveSheet && isAuthenticated) {
-            SavedLettersSheet(
-                letters = savedLetters,
-                searchQuery = state.archiveSearchQuery,
-                onSearchChange = { viewModel.updateArchiveSearch(it) },
-                onSelectLetter = { viewModel.restoreSavedPackage(it) },
-                onDeleteLetter = { viewModel.deleteSavedPackage(it) },
-                onDismiss = { viewModel.setArchiveSheetVisible(false) }
-            )
-        }
-
         if (state.isGenerating && isAuthenticated) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.material3.Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .padding(24.dp)
-                        .fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(42.dp)
-                        )
-                        Text(
-                            text = "Preparing Your Letters",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        androidx.compose.material3.Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = state.generationStage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            ThinkingWritingLoaderOverlay(stageText = state.generationStage)
         }
     }
 }

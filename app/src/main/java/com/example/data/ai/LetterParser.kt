@@ -280,34 +280,44 @@ object LetterParser {
     ): String {
         val role = jobInfo.jobTitle.trim().ifBlank { "the advertised position" }
         val company = jobInfo.companyName.trim().ifBlank { "your organization" }
-        val education = listOf(
-            professionalInfo.fieldOfStudy.trim().ifBlank { professionalInfo.highestEducation.trim() },
-            professionalInfo.university.trim().takeIf { it.isNotBlank() }?.let { "from $it" }.orEmpty()
-        ).filter { it.isNotBlank() }.joinToString(" ")
+        val includeEducation = com.example.model.resolveIncludeEducation(jobInfo, professionalInfo)
+        val education = if (includeEducation) {
+            listOf(
+                professionalInfo.fieldOfStudy.trim().ifBlank { professionalInfo.highestEducation.trim() },
+                professionalInfo.university.trim().takeIf { it.isNotBlank() }?.let { "from $it" }.orEmpty()
+            ).filter { it.isNotBlank() }.joinToString(" ")
+        } else {
+            ""
+        }
         val skills = professionalInfo.keySkills.trim()
 
         if (targetLanguage == TargetLanguage.SWAHILI) {
-            val eduClause = if (education.isNotBlank()) "Nina elimu ya $education" else "Nina sifa zinazokidhi mahitaji ya nafasi hii"
+            val eduClause = when {
+                !includeEducation -> ""
+                education.isNotBlank() -> "Nina elimu ya $education."
+                else -> "Nina sifa zinazokidhi mahitaji ya nafasi hii."
+            }
             val expClause = when (jobInfo.experienceType) {
                 ExperienceMatchType.YES ->
                     "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} katika nafasi ya $role ndani ya ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimejenga uwezo imara wa utendaji."
                 ExperienceMatchType.RELATED ->
                     "Kupitia uzoefu wangu wa miaka ${jobInfo.experienceYears.coerceAtLeast(1)} kama ${jobInfo.relatedPosition.ifBlank { "mtumishi" }} katika ${jobInfo.previousCompany.ifBlank { "taasisi ya awali" }}, nimepata ujuzi unaoendana moja kwa moja na majukumu haya."
                 ExperienceMatchType.NO ->
-                    "Niko tayari kujifunza kwa haraka na kutumia maarifa yangu ya kitaaluma kuchangia mafanikio ya taasisi yenu."
+                    "Niko tayari kujifunza kwa haraka na kutumia uwezo wangu kuchangia mafanikio ya taasisi yenu."
             }
-            val skillsClause = if (skills.isNotBlank()) " Ujuzi wangu unajumuisha $skills." else ""
+            val skillsClause = if (skills.isNotBlank()) "Ujuzi wangu unajumuisha $skills." else ""
+            val middlePara = listOf(eduClause, skillsClause, expClause).filter { it.isNotBlank() }.joinToString(" ")
             return listOf(
                 "Tafadhali rejea somo tajwa la barua hapo juu. Ninayo furaha kuwasilisha maombi yangu ya nafasi ya $role katika $company.",
-                "$eduClause.$skillsClause $expClause",
-                "Nitaweza kuchangia kwa uadilifu na bidii katika kufikia malengo ya $company, na nimeambatanisha vivuli vya vyeti vyangu na wasifu (CV) kwa uthibitisho. Ninatarajia kupata fursa ya usaili."
+                middlePara,
+                "Nitaweza kuchangia kwa uadilifu na bidii katika kufikia malengo ya $company, na nimeambatanisha CV yangu kwa uthibitisho. Ninatarajia kupata fursa ya usaili."
             ).joinToString("\n\n")
         }
 
-        val eduSentence = if (education.isNotBlank()) {
-            "I hold $education, equipping me with strong theoretical and practical foundations for this role."
-        } else {
-            "My academic background and professional training align closely with the duties of this position."
+        val eduSentence = when {
+            !includeEducation -> ""
+            education.isNotBlank() -> "I hold $education, equipping me with strong foundations for this role."
+            else -> "My background and training align closely with the duties of this position."
         }
         val expSentence = when (jobInfo.experienceType) {
             ExperienceMatchType.YES ->
@@ -315,13 +325,15 @@ object LetterParser {
             ExperienceMatchType.RELATED ->
                 "Through ${jobInfo.experienceYears.coerceAtLeast(1)} year(s) of related experience as a ${jobInfo.relatedPosition.ifBlank { "specialist" }} at ${jobInfo.previousCompany.ifBlank { "my previous organization" }}, I have built transferable skills well suited to $company."
             ExperienceMatchType.NO ->
-                "I bring strong dedication, integrity, and readiness to apply my academic preparation effectively within $company."
+                "I bring strong dedication, integrity, and readiness to contribute effectively within $company."
         }
         val skillsSentence = if (skills.isNotBlank()) " Key competencies I bring include $skills." else ""
+        val openingPara = listOf("I am writing to apply for the position of $role at $company.", eduSentence)
+            .filter { it.isNotBlank() }.joinToString(" ")
         return listOf(
-            "I am writing to apply for the position of $role at $company. $eduSentence",
+            openingPara,
             "$expSentence$skillsSentence I am committed to maintaining high standards, supporting team objectives, and delivering accurate work.",
-            "I have attached my curriculum vitae and academic certificates for your review. Thank you for considering my application, and I welcome the opportunity to discuss how I can contribute to $company."
+            "I have attached my curriculum vitae for your review. Thank you for considering my application, and I welcome the opportunity to discuss how I can contribute to $company."
         ).joinToString("\n\n")
     }
 

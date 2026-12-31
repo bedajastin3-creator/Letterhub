@@ -911,4 +911,67 @@ class LetterStudioUnitTest {
         // Clock rollback (device recorded later date than reported today) -> still blocked
         assertFalse(com.example.model.hasFreeLetterAvailable("", today, yesterday))
     }
+
+    @Test
+    fun `education visibility defaults to Hapana for blank and Form 4 or 6 and Ndio for professional education`() {
+        // Blank background -> Hapana
+        val blank = ProfessionalInfo()
+        assertFalse(com.example.model.shouldIncludeEducationByDefault(blank))
+        assertFalse(com.example.model.resolveIncludeEducation(JobInfo(), blank))
+
+        // Form 4, Form 6, Darasa la 7 -> Hapana by default
+        val form4 = ProfessionalInfo(highestEducation = "Form 4", university = "Azania Secondary")
+        val form6 = ProfessionalInfo(highestEducation = "Form 6", university = "Tambaza High School")
+        val std7 = ProfessionalInfo(highestEducation = "Darasa la 7")
+        assertFalse(com.example.model.shouldIncludeEducationByDefault(form4))
+        assertFalse(com.example.model.shouldIncludeEducationByDefault(form6))
+        assertFalse(com.example.model.shouldIncludeEducationByDefault(std7))
+
+        // User explicitly chooses Ndio for Form 4 -> respected
+        assertTrue(com.example.model.resolveIncludeEducation(JobInfo(includeEducationInLetter = true), form4))
+
+        // Professional / higher education -> Ndio by default
+        val degree = ProfessionalInfo(highestEducation = "Bachelor's Degree", university = "UDSM", fieldOfStudy = "Accounting")
+        val diploma = ProfessionalInfo(highestEducation = "Ordinary Diploma")
+        val cert = ProfessionalInfo(highestEducation = "Professional Certificate")
+        assertTrue(com.example.model.shouldIncludeEducationByDefault(degree))
+        assertTrue(com.example.model.shouldIncludeEducationByDefault(diploma))
+        assertTrue(com.example.model.shouldIncludeEducationByDefault(cert))
+
+        // User explicitly chooses Hapana for degree -> respected and omitted from fallback body
+        val omitJob = JobInfo(jobTitle = "Accountant", companyName = "CRDB Bank", includeEducationInLetter = false)
+        assertFalse(com.example.model.resolveIncludeEducation(omitJob, degree))
+        val enBody = LetterParser.buildFallbackBody(PersonalInfo(), degree, omitJob, TargetLanguage.ENGLISH)
+        assertFalse(enBody.contains("UDSM"))
+        assertFalse(enBody.contains("Accounting"))
+        val swBody = LetterParser.buildFallbackBody(PersonalInfo(), degree, omitJob, TargetLanguage.SWAHILI)
+        assertFalse(swBody.contains("UDSM"))
+        assertFalse(swBody.contains("Accounting"))
+    }
+
+    @Test
+    fun `image ocr extractor orders blocks naturally cleans hyphens and normalizes bullets`() {
+        val blocks = listOf(
+            com.example.data.ocr.OcrBlockData(
+                text = "Requirements:\n▪  Strong   account-\ning skills\n\n\n•  Team player",
+                left = 20, top = 120, right = 500, bottom = 220
+            ),
+            com.example.data.ocr.OcrBlockData(
+                text = "VACANCY",
+                left = 20, top = 20, right = 200, bottom = 52
+            ),
+            com.example.data.ocr.OcrBlockData(
+                text = "DAR ES SALAAM",
+                left = 260, top = 22, right = 480, bottom = 52
+            )
+        )
+
+        val ordered = com.example.data.ocr.JobImageTextExtractor.normalizeAndOrderOcrBlocks(blocks)
+        assertEquals(
+            "VACANCY\nDAR ES SALAAM\n\nRequirements:\n• Strong accounting skills\n\n• Team player",
+            ordered
+        )
+
+        assertEquals("", com.example.data.ocr.JobImageTextExtractor.cleanupExtractedText("   \n\t\n  "))
+    }
 }

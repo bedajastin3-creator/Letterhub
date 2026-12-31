@@ -1,6 +1,8 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import android.util.Patterns
 import androidx.lifecycle.AndroidViewModel
@@ -9,6 +11,8 @@ import com.example.data.ai.LetterParser
 import com.example.data.local.AuthTokenStore
 import com.example.data.local.LetterHubDatabase
 import com.example.data.local.LocalLetterRepository
+import com.example.data.ocr.JobImageTextExtractor
+import com.example.data.ocr.NoReadableTextException
 import com.example.data.remote.LiveBackendRepository
 import com.example.data.remote.UnauthorizedAuthException
 import com.example.model.AccentPalette
@@ -68,6 +72,11 @@ data class LetterStudioUiState(
     val formErrors: Map<String, String> = emptyMap(),
     val isImportingUrl: Boolean = false,
     val urlImportError: String? = null,
+    val isImportingImage: Boolean = false,
+    val imageImportError: String? = null,
+    val importedImagePreview: Bitmap? = null,
+    val importedImageWordCount: Int = 0,
+    val importedImageLineCount: Int = 0,
     val isGenerating: Boolean = false,
     val generationStage: String = "",
     val generationError: String? = null,
@@ -1172,6 +1181,74 @@ class LetterStudioViewModel @JvmOverloads constructor(
         }
     }
 
+    fun importJobTextFromImage(uri: Uri, append: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isImportingImage = true,
+                    imageImportError = null
+                )
+            }
+            try {
+                val result = JobImageTextExtractor.extractTextFromUri(
+                    context = getApplication(),
+                    uri = uri
+                )
+                _uiState.update { state ->
+                    val mergedDescription = if (append && state.jobInfo.jobDescription.isNotBlank()) {
+                        "${state.jobInfo.jobDescription.trimEnd()}\n\n${result.extractedText}"
+                    } else {
+                        result.extractedText
+                    }
+                    state.copy(
+                        isImportingImage = false,
+                        imageImportError = null,
+                        importedImagePreview = result.previewBitmap,
+                        importedImageWordCount = result.wordCount,
+                        importedImageLineCount = result.lineCount,
+                        jobInfo = state.jobInfo.copy(jobDescription = mergedDescription),
+                        formErrors = state.formErrors - "jobDescription",
+                        snackbarMessage = if (append) {
+                            "Added ${result.wordCount} words from image"
+                        } else {
+                            "Extracted ${result.wordCount} words from image"
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NoReadableTextException) {
+                _uiState.update {
+                    it.copy(
+                        isImportingImage = false,
+                        imageImportError = e.message
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Image OCR extraction failed", e)
+                _uiState.update {
+                    it.copy(
+                        isImportingImage = false,
+                        imageImportError = e.localizedMessage
+                            ?: "Imeshindikana kusoma maandishi kwenye picha. Tafadhali jaribu picha nyingine."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearImportedImage() {
+        _uiState.update {
+            it.copy(
+                isImportingImage = false,
+                imageImportError = null,
+                importedImagePreview = null,
+                importedImageWordCount = 0,
+                importedImageLineCount = 0
+            )
+        }
+    }
+
     fun goToStep(step: Int) {
         if (step in 0..3) {
             _uiState.update { it.copy(activeStep = step, isInStudio = false, generationError = null) }
@@ -1578,7 +1655,11 @@ class LetterStudioViewModel @JvmOverloads constructor(
                 currentPackage = null,
                 isEditing = false,
                 formErrors = emptyMap(),
-                generationError = null
+                generationError = null,
+                imageImportError = null,
+                importedImagePreview = null,
+                importedImageWordCount = 0,
+                importedImageLineCount = 0
             )
         }
     }

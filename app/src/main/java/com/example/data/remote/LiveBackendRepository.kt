@@ -1018,7 +1018,8 @@ class LiveBackendRepository(
         val signatureDataUri = encodeSignatureIfPresent(personalInfo.signatureImagePath)
         val langParam = if (targetLanguage == TargetLanguage.SWAHILI) "Swahili" else "English"
 
-        val educationSummary = buildEducationSummary(professionalInfo)
+        val includeEducation = com.example.model.resolveIncludeEducation(jobInfo, professionalInfo)
+        val educationSummary = if (includeEducation) buildEducationSummary(professionalInfo) else ""
         val (effectiveYears, effectiveRole, experienceContextNote) = when (jobInfo.experienceType) {
             ExperienceMatchType.YES -> Triple(
                 jobInfo.experienceYears.coerceAtLeast(1).toString(),
@@ -1032,45 +1033,59 @@ class LiveBackendRepository(
             )
             ExperienceMatchType.NO -> Triple(
                 "0",
-                professionalInfo.fieldOfStudy.ifBlank { professionalInfo.highestEducation },
-                "\n\n[IMPORTANT INSTRUCTION: Applicant has NO prior work experience in this position. Do NOT mention work experience, years of experience, or previous employers anywhere in the letter. Focus strictly on academic education ($educationSummary), skills, and readiness to contribute.]"
+                if (includeEducation) professionalInfo.fieldOfStudy.ifBlank { professionalInfo.highestEducation } else "",
+                if (includeEducation && educationSummary.isNotBlank()) {
+                    "\n\n[IMPORTANT INSTRUCTION: Applicant has NO prior work experience in this position. Do NOT mention work experience, years of experience, or previous employers anywhere in the letter. Focus strictly on academic education ($educationSummary), skills, and readiness to contribute.]"
+                } else {
+                    "\n\n[IMPORTANT INSTRUCTION: Applicant has NO prior work experience in this position. Do NOT mention work experience, years of experience, or previous employers anywhere in the letter. Focus strictly on skills, strengths, and readiness to contribute.]"
+                }
             )
         }
 
-            val effectivePersonalInfo = localizePersonalInfoForLanguage(personalInfo, targetLanguage)
-            val effectiveJobInfo = localizeJobInfoForLanguage(jobInfo, targetLanguage)
-            val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 170-190 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 14pt with 1.5 cm side margins, 1.8 cm top/bottom margins, and 1.2 line spacing.]"
-            val swahiliRulesConstraint = if (targetLanguage == TargetLanguage.SWAHILI) {
-                "\n\n[MUHIMU - LUGHA YA KISWAHILI]: Barua yote lazima iandikwe kwa Kiswahili sanifu. Jina la nafasi ya kazi (Job Title) kwenye kichwa cha habari (YAH:) na ndani ya aya LAZIMA liandikwe kwa Kiswahili fasaha — kama limeingizwa kwa Kiingereza litafsiri kwa Kiswahili. Tumia 'S.L.P' badala ya 'P.O. Box' kwenye anwani zote (ya mwombaji na ya kampuni)."
+        val educationConstraint = if (!includeEducation) {
+            if (targetLanguage == TargetLanguage.SWAHILI) {
+                "\n\n[MUHIMU - USITAJE ELIMU]: USITAJE kiwango cha elimu, jina la chuo au shule, wala fani aliyosomea mwombaji kwenye barua hii. Angazia ujuzi, utayari na uzoefu (kama upo) pekee."
             } else {
-                ""
+                "\n\n[IMPORTANT - OMIT EDUCATION]: Do NOT mention the applicant's education level, school/university name, or field of study anywhere in this letter. Focus strictly on skills, suitability, and relevant experience (if any)."
             }
+        } else {
+            ""
+        }
 
-            val request = GenerateLetterRequest(
-                personalInfo = RemotePersonalInfoDto(
-                    fullName = effectivePersonalInfo.fullName,
-                    phone = effectivePersonalInfo.phone,
-                    email = effectivePersonalInfo.email,
-                    address = effectivePersonalInfo.address,
-                    signatureText = effectivePersonalInfo.signatureText,
-                    signatureImage = signatureDataUri
-                ),
-                professionalInfo = RemoteProfessionalInfoDto(
-                    highestEducation = educationSummary,
-                    yearsOfExperience = effectiveYears,
-                    keySkills = professionalInfo.keySkills,
-                    currentPosition = effectiveRole
-                ),
-                jobInfo = RemoteJobDto(
-                    jobTitle = effectiveJobInfo.jobTitle,
-                    companyName = effectiveJobInfo.companyName,
-                    companyAddress = effectiveJobInfo.companyAddress,
-                    jobDescription = effectiveJobInfo.jobDescription + experienceContextNote + onePageConstraint + swahiliRulesConstraint,
-                    jobUrl = effectiveJobInfo.jobUrl
-                ),
-                targetCountry = targetCountry.displayName,
-                targetLanguage = langParam
-            )
+        val effectivePersonalInfo = localizePersonalInfoForLanguage(personalInfo, targetLanguage)
+        val effectiveJobInfo = localizeJobInfoForLanguage(jobInfo, targetLanguage)
+        val onePageConstraint = "\n\n[ONE-PAGE A4 WORD STANDARD: Write at most 165-185 words across 3 concise, non-repetitive paragraphs so the complete letter fits cleanly on ONE A4 page at Arial 15pt body, 14pt meta/subject, 8 mm side margins, and 1.25 line spacing.]"
+        val swahiliRulesConstraint = if (targetLanguage == TargetLanguage.SWAHILI) {
+            "\n\n[MUHIMU - LUGHA YA KISWAHILI]: Barua yote lazima iandikwe kwa Kiswahili sanifu. Jina la nafasi ya kazi (Job Title) kwenye kichwa cha habari (YAH:) na ndani ya aya LAZIMA liandikwe kwa Kiswahili fasaha — kama limeingizwa kwa Kiingereza litafsiri kwa Kiswahili. Tumia 'S.L.P' badala ya 'P.O. Box' kwenye anwani zote (ya mwombaji na ya kampuni)."
+        } else {
+            ""
+        }
+
+        val request = GenerateLetterRequest(
+            personalInfo = RemotePersonalInfoDto(
+                fullName = effectivePersonalInfo.fullName,
+                phone = effectivePersonalInfo.phone,
+                email = effectivePersonalInfo.email,
+                address = effectivePersonalInfo.address,
+                signatureText = effectivePersonalInfo.signatureText,
+                signatureImage = signatureDataUri
+            ),
+            professionalInfo = RemoteProfessionalInfoDto(
+                highestEducation = educationSummary,
+                yearsOfExperience = effectiveYears,
+                keySkills = professionalInfo.keySkills,
+                currentPosition = effectiveRole
+            ),
+            jobInfo = RemoteJobDto(
+                jobTitle = effectiveJobInfo.jobTitle,
+                companyName = effectiveJobInfo.companyName,
+                companyAddress = effectiveJobInfo.companyAddress,
+                jobDescription = effectiveJobInfo.jobDescription + experienceContextNote + educationConstraint + onePageConstraint + swahiliRulesConstraint,
+                jobUrl = effectiveJobInfo.jobUrl
+            ),
+            targetCountry = targetCountry.displayName,
+            targetLanguage = langParam
+        )
 
         onStageUpdate("Generating tailored ${targetCountry.displayName} letters & ATS analysis...")
         val response = api.generateLetters(request)

@@ -258,7 +258,7 @@ enum class ExperienceMatchType(val label: String) {
 }
 
 data class ProfessionalInfo(
-    val highestEducation: String = "Bachelor's Degree",
+    val highestEducation: String = "",
     val university: String = "",
     val fieldOfStudy: String = "",
     val yearsOfExperience: Int = 0,
@@ -275,8 +275,52 @@ data class JobInfo(
     val experienceType: ExperienceMatchType = ExperienceMatchType.NO,
     val experienceYears: Int = 1,
     val previousCompany: String = "",
-    val relatedPosition: String = ""
+    val relatedPosition: String = "",
+    val includeEducationInLetter: Boolean? = null
 )
+
+private val secondaryOrBasicEducationTokens = listOf(
+    "form 4",
+    "form iv",
+    "form 6",
+    "form vi",
+    "darasa la 7",
+    "primary",
+    "secondary",
+    "o-level",
+    "o level",
+    "a-level",
+    "a level",
+    "kidato"
+)
+
+/**
+ * Determines the default answer for whether education details should appear on the letter:
+ * - Unfilled background education -> false (Hapana)
+ * - Form 4, Form 6, or primary/secondary levels -> false (Hapana)
+ * - Professional / higher education filled or selected -> true (Ndio)
+ */
+fun shouldIncludeEducationByDefault(info: ProfessionalInfo): Boolean {
+    val level = info.highestEducation.trim()
+    val university = info.university.trim()
+    val field = info.fieldOfStudy.trim()
+    if (level.isBlank() && university.isBlank() && field.isBlank()) {
+        return false
+    }
+    val normalizedLevel = level.lowercase()
+    if (secondaryOrBasicEducationTokens.any { token -> normalizedLevel.contains(token) }) {
+        return false
+    }
+    return true
+}
+
+/**
+ * Returns the effective education-visibility setting: explicit user choice if picked,
+ * otherwise the computed default from [shouldIncludeEducationByDefault].
+ */
+fun resolveIncludeEducation(jobInfo: JobInfo, info: ProfessionalInfo): Boolean {
+    return jobInfo.includeEducationInLetter ?: shouldIncludeEducationByDefault(info)
+}
 
 data class AtsAnalysis(
     val matchScore: Int,
